@@ -74,9 +74,9 @@ def dominant(signal: np.ndarray) -> list[float]:
     return [hertz[peak] / (RATE / 2), float(power[peak] / power.sum())]
 
 
-def motion_flow(window: np.ndarray) -> tuple[list[np.ndarray], np.ndarray, np.ndarray]:
-    """Grey frames, relative flow [T-1, S, S, 2] and median flow [T-1, 2]."""
-    grey = [
+def grey_frames(window: np.ndarray) -> list[np.ndarray]:
+    """The window's frames as grey HOG_SIZE squares."""
+    return [
         cv2.resize(
             cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY),
             (HOG_SIZE, HOG_SIZE),
@@ -84,23 +84,28 @@ def motion_flow(window: np.ndarray) -> tuple[list[np.ndarray], np.ndarray, np.nd
         )
         for frame in window
     ]
-    flow = np.stack(
+
+
+def farneback(grey: list[np.ndarray]) -> np.ndarray:
+    """[T-1, S, S, 2] dense optical flow between consecutive grey frames."""
+    return np.stack(
         [
             cv2.calcOpticalFlowFarneback(a, b, None, 0.5, 3, 15, 3, 5, 1.2, 0)
             for a, b in zip(grey, grey[1:])
         ]
     )
+
+
+def motion_flow(window: np.ndarray) -> tuple[list[np.ndarray], np.ndarray, np.ndarray]:
+    """Grey frames, relative flow [T-1, S, S, 2] and median flow [T-1, 2]."""
+    grey = grey_frames(window)
+    flow = farneback(grey)
     shift = np.median(flow.reshape(len(flow), -1, 2), 1)
     return grey, flow - shift[:, None, None], shift
 
 
-def motion_descriptor(window: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """[MOTION_DIM] descriptor and [T-1] motion energy per frame pair."""
-    grey, relative, shift = motion_flow(window)
-    vx, vy = relative[..., 0], relative[..., 1]
-    magnitude = np.hypot(vx, vy)
-    energy = magnitude.mean((1, 2))  # per frame pair
-    exposure = np.stack(grey).astype(np.float32).std(0) / 255
+def energy_features(energy: np.ndarray) -> np.ndarray:
+    """Time-course statistics and spectral band shares of a [T-1] energy curve."""
     peaks = (energy[1:-1] > energy[:-2]) & (energy[1:-1] > energy[2:])
     course = [
         np.log1p(energy.mean()),
@@ -113,26 +118,43 @@ def motion_descriptor(window: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     bands = np.array(
         [power[(hertz >= lo) & (hertz < hi)].sum() for lo, hi in zip(BANDS, BANDS[1:])]
     )
-    bands = bands / max(bands.sum(), 1e-12)
+    return np.concatenate([course, bands / max(bands.sum(), 1e-12)])
+
+
+def field_features(vx: np.ndarray, vy: np.ndarray) -> list[float]:
+    """Periodicity, direction, rotation and expansion of a [T-1, n, n] vector field."""
     periodic = dominant(vx.mean((1, 2))) + dominant(vy.mean((1, 2)))
     ax, ay = np.abs(vx).mean(), np.abs(vy).mean()
     direction = [np.log1p(ax), np.log1p(ay), ay / max(ax + ay, 1e-8)]
     curl = np.gradient(vy, axis=2) - np.gradient(vx, axis=1)
     divergence = np.gradient(vx, axis=2) + np.gradient(vy, axis=1)
-    rotation = [curl.mean(), np.abs(curl).mean(), divergence.mean()]
+    return periodic + direction + [curl.mean(), np.abs(curl).mean(), divergence.mean()]
+
+
+def flow_descriptor(
+    grey: list[np.ndarray], relative: np.ndarray, camera: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """[MOTION_DIM] descriptor and [T-1] energy of a camera-compensated flow."""
+    vx, vy = relative[..., 0], relative[..., 1]
+    magnitude = np.hypot(vx, vy)
+    energy = magnitude.mean((1, 2))  # per frame pair
+    exposure = np.stack(grey).astype(np.float32).std(0) / 255
     descriptor = np.concatenate(
         [
             np.log1p(cell_means(magnitude.mean(0))),
             cell_means(exposure),
-            course,
-            bands,
-            periodic,
-            direction,
-            rotation,
-            [np.log1p(np.hypot(*shift.T).mean())],
+            energy_features(energy),
+            field_features(vx, vy),
+            [np.log1p(camera)],
         ]
     )
     return descriptor.astype(np.float32), energy
+
+
+def motion_descriptor(window: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """[MOTION_DIM] descriptor and [T-1] motion energy per frame pair."""
+    grey, relative, shift = motion_flow(window)
+    return flow_descriptor(grey, relative, np.hypot(*shift.T).mean())
 
 
 def motion_slots(energy: np.ndarray) -> np.ndarray:
