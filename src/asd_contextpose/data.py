@@ -8,13 +8,20 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from . import multilevel as ml
 from .model import ECLIP_KEYS, FACE_KEYS, ModelConfig
 
 POSE_KEYS = ("pre_pose", "event_pose", "post_pose")
 
 
 class PoseDataset(Dataset):
-    """Paths are relative to the manifest; target stays separate from inputs."""
+    """Paths are relative to the manifest; target stays separate from inputs.
+
+    The target is the NPZ's, unless the manifest has `final_valence` and
+    `final_arousal` columns (`new_clips`), which then replace it. The
+    multi-level stream comes from the cache NPZ in the `multilevel` column
+    (`multilevel_features`), kept as float16.
+    """
 
     def __init__(self, manifest: str | Path, config: ModelConfig, split: str):
         self.manifest = Path(manifest).resolve()
@@ -70,6 +77,7 @@ class PoseDataset(Dataset):
                     "joint_order must contain J distinct names separated by |"
                 )
         # Fail before training, even if a malformed sample is in the final batch.
+        self._cache: dict[int, dict] = {}
         for index in range(len(self)):
             self[index]
 
@@ -115,6 +123,13 @@ class PoseDataset(Dataset):
         return len(self.rows)
 
     def __getitem__(self, index: int) -> dict:
+        # Each sample is read and validated once; augmentation makes new tensors.
+        if index not in self._cache:
+            self._cache[index] = self._load(index)
+        sample = self._cache[index]
+        return {**sample, "inputs": dict(sample["inputs"])}
+
+    def _load(self, index: int) -> dict:
         c = self.config
         pose_shape = (c.steps, c.num_joints, c.joint_features)
         # The conditioning vector is CLIP text or annotations, per model variant.
@@ -124,6 +139,7 @@ class PoseDataset(Dataset):
             *(FACE_KEYS if c.face_dim else ()),
             *(ECLIP_KEYS if c.eclip_dim else ()),
             *c.stream_keys,
+            *c.multilevel_keys,
         )
         shapes = {
             c.condition_key: (c.text_dim,),
@@ -150,6 +166,12 @@ class PoseDataset(Dataset):
                 if not np.isfinite(array).all():
                     raise ValueError(f"{row['path']}: {key} contains non-finite values")
                 tensors[key] = torch.from_numpy(array.copy())
+        if c.multilevel:
+            tensors.update(self._multilevel(row))
+        if row.get("final_valence"):  # `new_clips` manifests carry their own labels
+            tensors["target"] = torch.tensor(
+                [float(row["final_valence"]), float(row["final_arousal"])]
+            )
         return {
             "inputs": {key: tensors[key] for key in input_keys},
             "target": tensors["target"],
@@ -157,6 +179,29 @@ class PoseDataset(Dataset):
             "participant_id": row["participant_id"],
             "recording_id": row["recording_id"],
         }
+
+    def _multilevel(self, row: dict) -> dict[str, torch.Tensor]:
+        c = self.config
+        if not row.get("multilevel"):
+            raise ValueError(f"{row['path']}: no multilevel cache in the manifest")
+        path = self.manifest.parent / row["multilevel"]
+        crafted = ml.channels(c.handcrafted)
+        regions = {"pre": 0, "event": 1, "post": 2}
+        tensors = {}
+        with np.load(path, allow_pickle=False) as cache:
+            arrays = {}
+            for key, (region, kind, stage, shape) in c.multilevel_keys.items():
+                name = "tracked" if kind == "tracked" else f"{kind}_s{stage}"
+                if name not in arrays:
+                    arrays[name] = cache[name]
+                array = arrays[name][regions[region]]
+                if kind == "hc":
+                    array = array[:, crafted]
+                array = np.ascontiguousarray(array, np.float16)
+                if array.shape != shape or not np.isfinite(array).all():
+                    raise ValueError(f"{path}: {key} must be finite {shape}")
+                tensors[key] = torch.from_numpy(array)
+        return tensors
 
     def groups(self) -> dict[str, list[str]]:
         return {

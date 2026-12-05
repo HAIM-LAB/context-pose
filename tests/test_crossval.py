@@ -113,3 +113,36 @@ def test_best_threshold_and_vote_labels():
     )
     np.testing.assert_allclose(shares, [[0.5, 2 / 3]])
     assert classes.tolist() == [[-1, 1]]  # valence tie, arousal high
+
+
+def test_classes_objective_scores_the_holdout_with_every_fold(make_manifest, tmp_path):
+    labels = [(-0.5, -1.0), (0.0, 0.0), (1.0, 0.5)]
+    manifests = [
+        make_manifest(
+            "train",
+            participant=f"p{n}",
+            recording=f"r{n}",
+            metadata=dict(
+                zip(("final_valence", "final_arousal"), map(str, labels[n % 3]))
+            ),  # fmt: skip
+        )
+        for n in range(6)
+    ]
+    holdout = make_manifest(
+        "test",
+        participant="held",
+        recording="held",
+        metadata={"final_valence": "1.0", "final_arousal": "-0.5"},
+    )
+    output = tmp_path / "cv"
+    main(
+        ["--manifests", *map(str, manifests), "--holdout", str(holdout)]
+        + ["--folds", "3", "--output", str(output), "--objective", "classes"]
+        + ["--text-dim", "8", "--num-joints", "3", "--joint-features", "3"]
+        + ["--epochs", "1", "--batch-size", "2"]
+    )
+    report = json.loads((output / "cv_report.json").read_text())
+    assert {len(p["pred"]) for p in report["predictions"]} == {4}
+    assert sorted(p["fold"] for p in report["holdout"]) == [0, 0, 1, 1, 2, 2]
+    assert {tuple(p["target"]) for p in report["holdout"]} == {(1.0, -0.5)}
+    assert "valence" in report["model"] and "mean_loss" in report["model"]

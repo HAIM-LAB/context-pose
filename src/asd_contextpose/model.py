@@ -18,12 +18,18 @@ modality embedding, and their tokens join the sequence the query attends over.
 A stream named `vst` enters as `pre_vst`/`event_vst`/`post_vst` [B, steps,
 dim + 1]: the features, then a 0/1 child-tracked flag, all used as features.
 `stream_dropout` hides each stream of a training sample with that chance.
+
+`multilevel` (Swin stages) adds the multi-level stream (`multilevel`): frozen
+Video Swin stage maps fused with spatially aligned hand-crafted maps
+(`handcrafted` groups, at `handcrafted_stages`), one token per window.
 """
 
 from dataclasses import dataclass
 
 import torch
 from torch import Tensor, nn
+
+from . import multilevel as ml
 
 INPUTS = ("all", "text", "pose", "face")
 RECURRENT = ("gru", "bilstm")
@@ -51,7 +57,9 @@ FUSIONS = ("concat", "separate")
 # "regression": outputs are [valence, arousal] on the label scale. "votes": the
 # same outputs are log-odds of an annotator voting positive valence / high arousal.
 # "final": log-odds that the final annotation is positive valence / high arousal.
-OBJECTIVES = ("regression", "votes", "final")
+# "classes" (`new_clips`): [negative, neutral, positive] valence logits, then the
+# log-odds of high arousal.
+OBJECTIVES = ("regression", "votes", "final", "classes")
 
 
 @dataclass(frozen=True)
@@ -76,11 +84,29 @@ class ModelConfig:
     fusion: str = "concat"  # how subject="both" combines the two
     streams: tuple[tuple[str, int], ...] = ()  # further (name, width) streams
     stream_dropout: float = 0.0  # training-time chance of hiding a sample's stream
+    multilevel: tuple[int, ...] = ()  # Swin stages of the multi-level stream
+    handcrafted: tuple[str, ...] = ()  # hand-crafted groups fused with them
+    handcrafted_stages: tuple[int, ...] = ()  # the stages that get them
+    handcrafted_mode: str = "map"  # aligned maps, or PCA vectors (ml.MODES)
 
     def __post_init__(self) -> None:
         # Checkpoints and JSON may hand back lists; keep the config hashable.
         streams = tuple(tuple(stream) for stream in self.streams)
         object.__setattr__(self, "streams", streams)
+        for name in ("multilevel", "handcrafted", "handcrafted_stages"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+        if not set(self.multilevel) <= set(ml.STAGES):
+            raise ValueError(f"multilevel stages must be in {ml.STAGES}")
+        if not set(self.handcrafted) <= set(ml.GROUPS):
+            raise ValueError(f"handcrafted groups must be in {tuple(ml.GROUPS)}")
+        if self.handcrafted and not set(self.handcrafted_stages) <= set(
+            self.multilevel
+        ):
+            raise ValueError("handcrafted_stages must be multilevel stages")
+        if self.handcrafted and not self.handcrafted_stages:
+            raise ValueError("handcrafted groups need handcrafted_stages")
+        if self.handcrafted_mode not in ml.MODES:
+            raise ValueError(f"handcrafted_mode must be one of {ml.MODES}")
         for stream in streams:
             if (
                 len(stream) != 2
@@ -129,7 +155,7 @@ class ModelConfig:
             raise ValueError(
                 "eclip_dim > 0 is required exactly when subject uses eclip"
             )
-        if self.subject == "none" and not self.streams:
+        if self.subject == "none" and not (self.streams or self.multilevel):
             raise ValueError("subject='none' requires at least one stream")
         if (self.subject != "pose" or self.streams) and self.model.endswith(RECURRENT):
             raise ValueError("recurrent baselines take pose subjects only")
@@ -142,6 +168,11 @@ class ModelConfig:
         return "text_embedding" if self.model.startswith("text_") else "context"
 
     @property
+    def outputs(self) -> int:
+        """Width of the model's output (see OBJECTIVES)."""
+        return 4 if self.objective == "classes" else 2
+
+    @property
     def stream_keys(self) -> dict[str, int]:
         """Sample key (e.g. `event_vst`) -> per-step width, flag column included."""
         return {
@@ -149,6 +180,13 @@ class ModelConfig:
             for name, dim in self.streams
             for region in REGIONS
         }
+
+    @property
+    def multilevel_keys(self) -> dict[str, tuple]:
+        """Sample key -> (region, kind, stage, shape) of the multi-level stream."""
+        if not self.multilevel:
+            return {}
+        return ml.keys(self.multilevel, self.handcrafted, self.handcrafted_stages)
 
 
 def check_inputs(
@@ -262,6 +300,10 @@ class ContextPose(nn.Module):
                 torch.empty(len(config.streams), width)
             )
             nn.init.normal_(self.stream_embeddings, std=0.02)
+        if config.multilevel:
+            self.multilevel = ml.MultiLevelEncoder(config)
+            self.multilevel_embedding = nn.Parameter(torch.empty(width))
+            nn.init.normal_(self.multilevel_embedding, std=0.02)
         self.text_projection = nn.Linear(config.text_dim, width)
         self.region_embeddings = nn.Parameter(torch.empty(3, width))
         nn.init.normal_(self.region_embeddings, std=0.02)
@@ -287,7 +329,9 @@ class ContextPose(nn.Module):
         )
         self.dropout = nn.Dropout(config.head_dropout)
         self.head = nn.Sequential(
-            nn.Linear(width, width // 2), nn.GELU(), nn.Linear(width // 2, 2)
+            nn.Linear(width, width // 2),
+            nn.GELU(),
+            nn.Linear(width // 2, config.outputs),
         )
         if config.face_dim:
             self.face_encoder = nn.Sequential(
@@ -295,7 +339,8 @@ class ContextPose(nn.Module):
                 nn.Linear(config.face_dim, FACE_HIDDEN),
                 nn.GELU(),
             )
-            outputs = 1 if config.face_targets == "valence" else 2
+            valence = 3 if config.objective == "classes" else 1
+            outputs = valence if config.face_targets == "valence" else config.outputs
             self.face_head = nn.Sequential(
                 nn.Linear(3 * FACE_HIDDEN, width // 2),
                 nn.GELU(),
@@ -319,7 +364,7 @@ class ContextPose(nn.Module):
         post_eclip: Tensor | None = None,
         **streams: Tensor,
     ) -> Tensor:
-        """Return unconstrained [valence, arousal] predictions, shape [B, 2].
+        """Return unconstrained predictions, [B, 2] [valence, arousal] or [B, 4].
 
         Face tensors are [B, steps, face_dim + 1]: features, then a 0/1 mask of
         the steps whose face passed the quality gate. EmotionCLIP and stream
@@ -329,6 +374,7 @@ class ContextPose(nn.Module):
         c = self.config
         faces = (pre_face, event_face, post_face)
         eclips = (pre_eclip, event_eclip, post_eclip)
+        multilevel = {key: streams.pop(key) for key in c.multilevel_keys}
         check_inputs(
             c,
             self.region_embeddings.device,
@@ -339,6 +385,9 @@ class ContextPose(nn.Module):
             streams,
         )
         extras = self._streams(streams)
+        if c.multilevel:
+            for region, tokens in zip(extras, self.multilevel(multilevel)):
+                region.append(tokens + self.multilevel_embedding)
         batch = text_embedding.shape[0]
         condition = text_embedding
         face = self._face(faces) if c.face_dim else 0.0
@@ -405,13 +454,14 @@ class ContextPose(nn.Module):
             pose_tokens = encode(self.pose_encoder, pose) + self.modality_embeddings[0]
             eclip_tokens = encode(self.eclip_encoder, self.eclip_norm(eclip))
             parts = [pose_tokens, eclip_tokens + self.modality_embeddings[1]]
-        for index, x in enumerate(extras):
+        for index, x in enumerate(extras[: len(c.streams)]):
             tokens = encode(self.stream_encoders[index], self.stream_norms[index](x))
             parts.append(tokens + self.stream_embeddings[index])
+        parts += extras[len(c.streams) :]  # multi-level tokens, already encoded
         return parts[0] if len(parts) == 1 else torch.cat(parts, 1)
 
     def _face(self, faces: tuple[Tensor, ...]) -> Tensor:
-        """[B, 2] correction from the masked mean face features of each region."""
+        """[B, outputs] correction from the masked mean face features per region."""
         c = self.config
         mask = torch.stack([face[..., -1] for face in faces], 1)  # [B, 3, steps]
         if self.training and c.face_dropout:
@@ -426,7 +476,7 @@ class ContextPose(nn.Module):
         # No usable face in any region: no correction (not the head's bias).
         delta = delta * (mask.sum((1, 2)) > 0).float()[:, None]
         if c.face_targets == "valence":
-            delta = nn.functional.pad(delta, (0, 1))
+            delta = nn.functional.pad(delta, (0, 1))  # no arousal correction
         return delta
 
 

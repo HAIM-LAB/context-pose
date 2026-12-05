@@ -16,6 +16,12 @@ clips the model was fitted and selected on, maximising balanced accuracy. It is
 compared with always predicting the majority class, a lookup of the share of
 positive clips per `--baseline-by` value (thresholded the same way), and the
 annotators themselves (each against the other two).
+
+With `--objective classes` (`new_clips` manifests) the report scores the
+three valence classes and high arousal (`train.class_metrics`). `--holdout`
+manifests (a held-out test set) are scored by every fold's checkpoint, and
+their predictions are stored under `holdout`, one entry per fold and clip,
+for an ensemble over folds and seeds.
 """
 
 import argparse
@@ -118,6 +124,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--folds", type=int, default=5)
     parser.add_argument("--fold-seed", type=int, default=42)
     parser.add_argument("--output", type=Path, default=Path("checkpoints/cv"))
+    parser.add_argument(
+        "--holdout",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="test-split manifests scored by each fold's checkpoint",
+    )
     parser.add_argument("--device", default="cpu")
     parser.add_argument(
         "--baseline-by",
@@ -135,7 +148,7 @@ def main(argv: list[str] | None = None) -> None:
     fold_of = assign_folds(rows, args.folds, args.fold_seed)
     has_votes = all(f"{t}_votes" in fields for t in VOTE_TARGETS)
     device = torch.device(args.device)
-    pooled, per_fold = [], []
+    pooled, per_fold, holdout = [], [], []
     for fold in range(args.folds):
         inner = (fold + 1) % args.folds
         directory = args.output / f"fold_{fold}"
@@ -159,6 +172,19 @@ def main(argv: list[str] | None = None) -> None:
             ]
         )  # fmt: skip
         result = predict(directory / "best.pt", directory / "test.csv", device)
+        for manifest in args.holdout:
+            held = predict(directory / "best.pt", manifest, device)
+            holdout += [
+                {
+                    "fold": fold,
+                    "path": row["path"],
+                    "participant_id": row["participant_id"],
+                    "category": row.get("category", ""),
+                    "target": target.tolist(),
+                    "pred": pred.tolist(),
+                }
+                for row, pred, target in zip(held["rows"], held["pred"], held["target"])
+            ]
         objective = result["config"].objective
         logits_model = objective != "regression"
         if has_votes:
@@ -189,6 +215,8 @@ def main(argv: list[str] | None = None) -> None:
             metrics = training.vote_metrics(result["pred"], result["votes"])
         elif objective == "final":
             metrics = training.vote_metrics(result["pred"], test_classes)
+        elif objective == "classes":
+            metrics = training.class_metrics(result["pred"], result["target"])
         else:
             metrics = training.regression_metrics(result["pred"], result["target"])
         per_fold.append(
@@ -230,7 +258,8 @@ def main(argv: list[str] | None = None) -> None:
     pred = np.array([p["pred"] for p in pooled])
     target = np.array([p["target"] for p in pooled])
     groups = np.array([p["participant_id"] for p in pooled])
-    model_err = np.abs(pred - target).mean(1)
+    # Only regression predictions are on the label scale.
+    model_err = None if logits_model else np.abs(pred - target).mean(1)
     baselines = {}
     for name in pooled[0]["baselines"]:
         base = np.array([p["baselines"][name] for p in pooled])
@@ -244,10 +273,9 @@ def main(argv: list[str] | None = None) -> None:
     by_category = {}
     for category in sorted({p["category"] for p in pooled}):
         mask = np.array([p["category"] == category for p in pooled])
-        by_category[category] = {
-            "n": int(mask.sum()),
-            "model_mean_mae": float(model_err[mask].mean()),
-        }
+        by_category[category] = {"n": int(mask.sum())}
+        if model_err is not None:
+            by_category[category]["model_mean_mae"] = float(model_err[mask].mean())
     labels = "votes" if objective == "votes" else "classes"  # logit objectives
     report = {
         "folds": args.folds,
@@ -255,7 +283,9 @@ def main(argv: list[str] | None = None) -> None:
         "train_args": train_args,
         "objective": objective,
         "model": (
-            training.vote_metrics(pred, np.array([p[labels] for p in pooled]))
+            training.class_metrics(pred, target)
+            if objective == "classes"
+            else training.vote_metrics(pred, np.array([p[labels] for p in pooled]))
             if logits_model
             else training.regression_metrics(pred, target)
         ),
@@ -264,13 +294,17 @@ def main(argv: list[str] | None = None) -> None:
         "per_fold": per_fold,
         "predictions": pooled,
     }
+    if args.holdout:
+        report["holdout"] = holdout
     if has_votes:
         report["classification"] = classification_report(pooled, rows)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "cv_report.json").write_text(
         json.dumps(report, indent=2, allow_nan=False) + "\n"
     )
-    if logits_model:
+    if objective == "classes":
+        print(f"model mean balanced cross-entropy {report['model']['mean_loss']:.4f}")
+    elif logits_model:
         print(f"model mean cross-entropy {report['model']['mean_bce']:.4f}")
     else:
         print(f"model mean MAE {report['model']['mean_mae']:.4f}")
