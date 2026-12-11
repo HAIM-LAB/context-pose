@@ -271,12 +271,14 @@ def vote_metrics(logits: np.ndarray, votes: np.ndarray) -> dict:
 
 
 def class_metrics(logits: np.ndarray, target: np.ndarray) -> dict:
-    """Balanced cross-entropies and AUCs of `classes` outputs against the labels.
+    """Balanced cross-entropies, accuracies and AUCs of `classes` outputs.
 
     Each cross-entropy averages the mean loss of each class present, so a rare
-    class counts as much as a common one. The valence AUC is the mean
-    one-vs-rest AUC (ranking by the class's probability) over the classes
-    present in both roles.
+    class counts as much as a common one; so does the balanced accuracy (the
+    mean recall of the classes present). The calls are the most probable
+    valence class and high arousal when its probability exceeds 0.5. The
+    valence AUC is the mean one-vs-rest AUC (ranking by the class's
+    probability) over the classes present in both roles.
     """
     logits = logits.astype(np.float64)
     valence, high = valence_class(target[:, 0]), arousal_class(target[:, 1])
@@ -284,6 +286,7 @@ def class_metrics(logits: np.ndarray, target: np.ndarray) -> dict:
     ce = -log_p[np.arange(len(log_p)), valence]
     z = logits[:, 3]
     bce = np.logaddexp(0, z) - high * z
+    correct = {"valence": log_p.argmax(1) == valence, "arousal": (z > 0) == high}
 
     def balanced(loss: np.ndarray, labels: np.ndarray) -> float:
         return float(np.mean([loss[labels == k].mean() for k in np.unique(labels)]))
@@ -294,9 +297,16 @@ def class_metrics(logits: np.ndarray, target: np.ndarray) -> dict:
         "n": len(target),
         "valence": {
             "ce": balanced(ce, valence),
+            "accuracy": float(correct["valence"].mean()),
+            "balanced_accuracy": balanced(correct["valence"], valence),
             "auc": float(np.mean(aucs)) if aucs else None,
         },
-        "arousal": {"bce": balanced(bce, high), "auc": auc(z, high)},
+        "arousal": {
+            "bce": balanced(bce, high),
+            "accuracy": float(correct["arousal"].mean()),
+            "balanced_accuracy": balanced(correct["arousal"], high),
+            "auc": auc(z, high),
+        },
     }
     result["mean_loss"] = (result["valence"]["ce"] + result["arousal"]["bce"]) / 2
     return result
@@ -618,6 +628,8 @@ def main(argv: list[str] | None = None) -> None:
         generator=torch.Generator().manual_seed(args.seed),
     )
     val_loader = DataLoader(WithOffset(val, residual), batch_size=args.batch_size)
+    # The training clips again, unshuffled and unaugmented, for the curves.
+    fit_loader = DataLoader(WithOffset(train, residual), batch_size=args.batch_size)
     model = build_model(config).to(device)
     if config.handcrafted and config.handcrafted_mode == "vector":
         model.multilevel.fit_pca(
@@ -631,7 +643,7 @@ def main(argv: list[str] | None = None) -> None:
     history = []
     for epoch in range(1, args.epochs + 1):
         model.train()
-        total_loss = 0.0
+        total_loss, target_loss = 0.0, 0.0
         for batch in train_loader:
             optimizer.zero_grad(set_to_none=True)
             inputs = batch["inputs"]
@@ -653,23 +665,30 @@ def main(argv: list[str] | None = None) -> None:
             else:
                 error = pred - batch["target"].to(device)
                 loss = error.abs() if args.loss == "l1" else error.square()
-            loss = loss.mean(dim=0).sum()
+            per_target = loss.mean(dim=0)
+            loss = per_target.sum()
             if not torch.isfinite(loss):
                 raise ValueError("non-finite training loss")
             loss.backward()
             optimizer.step()
             total_loss += loss.item() * len(pred)
+            target_loss = target_loss + per_target.detach().cpu().numpy() * len(pred)
+        fit = evaluate(model, fit_loader, device)
         validation = evaluate(model, val_loader, device)
         score = selection_score(validation)
         history.append(
             {
                 "epoch": epoch,
                 "train_loss": total_loss / len(train),
+                # The objective per target (valence, arousal), as trained on.
+                "train_objective": (target_loss / len(train)).tolist(),
+                "train": {"aggregate": fit["aggregate"]},
                 "validation": validation,
             }
         )
         print(
-            f"epoch={epoch} train_loss={total_loss / len(train):.6f} val_score={score:.6f}"
+            f"epoch={epoch} train_loss={total_loss / len(train):.6f} "
+            f"train_score={selection_score(fit):.6f} val_score={score:.6f}"
         )
         if score < best:
             best, stale = score, 0

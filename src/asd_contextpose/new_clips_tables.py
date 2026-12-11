@@ -22,6 +22,8 @@ training median score.
 
     uv run python -m asd_contextpose.new_clips_tables \
         --output reports/new_clips_results.tex --markdown reports/new_clips_results.md
+
+`--only video_cls_cv` (a table label without tab:new_) writes just that table.
 """
 
 import argparse
@@ -39,7 +41,7 @@ from asd_contextpose import motion_variant_tables as variants
 from asd_contextpose import video_stream_tables as video
 from asd_contextpose import votes
 from asd_contextpose.new_clips import arousal_class, valence_class
-from asd_contextpose.new_clips_runs import MULTILEVEL_ROWS
+from asd_contextpose.new_clips_runs import HOGHOF_PAIRS, MULTILEVEL_ROWS
 from asd_contextpose.regression_table import ccc
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,6 +77,18 @@ def multilevel_group(name: str) -> str:
     return "Stage maps alone and with each hand-crafted group (all four stages)"
 
 
+def video_rows() -> list[tuple[str, str, str]]:
+    """tab:video rows, each VST row followed by its HOG-HOF twin if one was run."""
+    twins = {f"final/video/{vst}": f"final/video/{h}" for h, vst in HOGHOF_PAIRS.items()}  # fmt: skip
+    out = []
+    for group, streams, suffix, runs in video.ROWS:
+        out.append((group, video.label(streams, suffix), runs[0]))
+        if runs[0] in twins:
+            hoghof = streams.replace("S", "H")
+            out.append((group, video.label(hoghof, suffix), twins[runs[0]]))
+    return out
+
+
 def sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]:
     """(key, title, [(group, label, binary run folder)]) per section."""
 
@@ -84,8 +98,7 @@ def sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]:
     return [
         ("eavf", "Pose-free streams: EmotionCLIP, annotation, VLM, face",
          [(size(k), eavf.label(k), runs[0]) for k, runs in eavf.RUNS.items()]),
-        ("video", "Video streams: Video Swin and HOG-HOF",
-         [(g, video.label(s, x), runs[0]) for g, s, x, runs in video.ROWS]),
+        ("video", "Video streams: Video Swin and HOG-HOF", video_rows()),
         ("motion", "Motion streams",
          [(g, video.label(s, x, motion.COLUMNS, motion.NAMES), runs[0])
           for g, s, x, runs in motion.ROWS]),
@@ -202,10 +215,10 @@ def regression_scores(pred: np.ndarray, target: np.ndarray) -> dict:
     return out
 
 
-def evaluate(run: str) -> dict:
+def evaluate(run: str, root: Path = RUNS) -> dict:
     """Classes and regression metrics, CV and test, of one row's runs."""
     out = {}
-    cls, reg = reports(RUNS / "cls" / run), reports(RUNS / "reg" / run)
+    cls, reg = reports(root / "cls" / run), reports(root / "reg" / run)
     for split, key in SPLITS:
         if cls:
             ens = ensemble(cls, key, probabilities)
@@ -219,14 +232,15 @@ def evaluate(run: str) -> dict:
     return out
 
 
-def references(run: str) -> dict:
+def references(run: str, train: Path = TRAIN, root: Path = RUNS) -> dict:
     """Majority-class and training-median rows, on the clips of a finished row."""
-    with TRAIN.open(newline="") as handle:
+    with train.open(newline="") as handle:
         rows = list(csv.DictReader(handle))
+    rows = [r for r in rows if r.get("version", "original") == "original"]
     labels = np.array([[float(r["final_valence"]), float(r["final_arousal"])] for r in rows])  # fmt: skip
     majority_v = int(np.bincount(valence_class(labels[:, 0]), minlength=3).argmax())
     majority_a = float(arousal_class(labels[:, 1]).mean() > 0.5)
-    cls, reg = reports(RUNS / "cls" / run), reports(RUNS / "reg" / run)
+    cls, reg = reports(root / "cls" / run), reports(root / "reg" / run)
     out, counts = {}, {}
     for split, key in SPLITS:
         ens = ensemble(cls, key)
@@ -287,6 +301,8 @@ def get(metrics: dict, path: tuple):
 def best_values(entries: list[dict], columns) -> dict:
     best = {}
     for path, _, kind in columns:
+        if path[-1] == "accuracy":  # never bold: balanced accuracy ranks
+            continue
         values = [v for e in entries if (v := get(e, path)) is not None]
         if values and (kind == "mae" or max(values) > 0):  # no bold zero recall
             best[path] = min(values) if kind == "mae" else max(values)
@@ -450,9 +466,17 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output", type=Path, default=ROOT / "reports/new_clips_results.tex")  # fmt: skip
     parser.add_argument("--markdown", type=Path, help="also write the tables as Markdown")  # fmt: skip
     parser.add_argument("--json", type=Path, help="also write the metrics as JSON")
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        default=(),
+        metavar="TABLE",
+        help="write only these tables, by label without tab:new_ (e.g. video_cls_cv)",
+    )
     args = parser.parse_args(argv)
 
-    all_sections = sections()
+    wanted = lambda key: any(t.startswith(f"{key}_") for t in args.only)  # noqa: E731
+    all_sections = [s for s in sections() if not args.only or wanted(s[0])]
     runs = {run for _, _, rows in all_sections for *_, run in rows}
     results = {run: evaluate(run) for run in sorted(runs)}
     finished = [r for r in sorted(runs) if {"cls_cv", "reg_cv"} <= results[r].keys()]
@@ -475,6 +499,8 @@ def main(argv: list[str] | None = None) -> None:
         latex.append(rf"\clearpage\section*{{{title}}}")
         markdown.append(f"\n## {title}\n")
         for split, columns, name in tables:
+            if args.only and f"{key}_{split}" not in args.only:
+                continue
             n = counts["cv" if split == "cls_cv" else "test"]["n"]
             clips = f" ({n} clips)" if split != "regression" else ""
             caption = f"{title}: {name}{clips}."

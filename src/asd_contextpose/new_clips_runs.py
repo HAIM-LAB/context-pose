@@ -13,6 +13,7 @@ Seeds run in parallel; finished seeds are skipped.
 group of aligned hand-crafted maps, at all stages and at one stage, pooled
 by max instead of average, as PCA vectors, and added to annotation + VLM
 and annotation + face, under the same protocol and settings as the table rows.
+`--set hoghof` runs the HOG-HOF pairs tab:video lacks (HOGHOF_PAIRS).
 
     uv run python -m asd_contextpose.new_clips_runs --list reports/new_clips_runs.json
     uv run python -m asd_contextpose.new_clips_runs --workers 8
@@ -29,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from asd_contextpose import (
+    curves,
     eclip_stream_tables,
     motion_stream_tables,
     motion_variant_tables,
@@ -73,6 +75,9 @@ MULTILEVEL_ROWS = {
     "AF_ML": ("det", f"{AF} {ML}"),
     "AF_ML_ALL": ("det", f"{AF} {ML} {ALL}"),
 }
+# The HOG-HOF pairs tab:video lacks: each is its VST row with the stream swapped,
+# as H_V is VST_V.
+HOGHOF_PAIRS = {"E_H": "E_VST", "H_A": "VST_A", "H_F": "VST_F"}
 
 
 def table_runs() -> dict[str, str]:
@@ -122,6 +127,20 @@ def multilevel_jobs() -> list[dict]:
     ]
 
 
+def hoghof_jobs() -> list[dict]:
+    by_name = {job["name"]: job for job in jobs()}
+    out = []
+    for short in OBJECTIVES:
+        for name, source in HOGHOF_PAIRS.items():
+            job = by_name[f"{short}/final/video/{source}"]
+            flags = [
+                "hoghof:274" if flag == "vst:1024" else flag for flag in job["flags"]
+            ]
+            assert flags != job["flags"], f"{source} has no VST stream"
+            out.append({**job, "name": f"{short}/final/video/{name}", "flags": flags})
+    return out
+
+
 def run_seed(job: dict, seed: int) -> str:
     directory = OUTPUT / job["name"]
     out = directory / f"seed{seed}"
@@ -159,9 +178,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--list", type=Path, help="write the jobs as JSON and stop")
     parser.add_argument("--only", default="", help="substring of the job names")
-    parser.add_argument("--set", choices=("tables", "multilevel"), default="tables")
+    parser.add_argument(
+        "--set", choices=("tables", "multilevel", "hoghof"), default="tables"
+    )
     args = parser.parse_args(argv)
-    found = jobs() if args.set == "tables" else multilevel_jobs()
+    found = {"tables": jobs, "multilevel": multilevel_jobs, "hoghof": hoghof_jobs}[
+        args.set
+    ]()
     todo = [job for job in found if args.only in job["name"]]
     if args.list:
         args.list.write_text(json.dumps(todo, indent=1) + "\n")
@@ -176,6 +199,8 @@ def main(argv: list[str] | None = None) -> None:
         for future in as_completed(futures):
             if future.result() != "skip":
                 print(f"{futures[future]}: {future.result()}", flush=True)
+    for job in todo:  # the curves of all seeds of each row
+        curves.plot(OUTPUT / job["name"], title=job["name"])
     print("ALL DONE")
 
 

@@ -30,6 +30,18 @@ def test_class_loss_and_metrics_agree_on_a_perfect_model():
     metrics = training.class_metrics(perfect.numpy(), target.numpy())
     assert metrics["valence"]["auc"] == 1.0 and metrics["arousal"]["auc"] == 1.0
     assert metrics["mean_loss"] < 1e-3
+    for name in ("valence", "arousal"):
+        assert metrics[name]["accuracy"] == metrics[name]["balanced_accuracy"] == 1.0
+
+
+def test_balanced_accuracy_weighs_each_class_equally():
+    target = np.array([[1.0, 1], [1, 1], [1, 1], [-1, -1]])
+    always_positive = np.tile([0.0, 0, 9, 9], (4, 1))
+    metrics = training.class_metrics(always_positive, target)
+    assert metrics["valence"]["accuracy"] == metrics["arousal"]["accuracy"] == 0.75
+    # recall 1 on the positive class, 0 on the other class present
+    assert metrics["valence"]["balanced_accuracy"] == 0.5
+    assert metrics["arousal"]["balanced_accuracy"] == 0.5
 
 
 def test_class_priors_per_group():
@@ -51,3 +63,16 @@ def test_classes_objective_outputs_four_values():
         *(torch.randn(2, 8, 11, 4) for _ in range(3)),
     )
     assert pred.shape == (2, 4)
+
+
+def test_each_hoghof_pair_follows_its_vst_row():
+    from asd_contextpose.new_clips_tables import video_rows
+
+    rows = video_rows()
+    runs = [run for *_, run in rows]
+    for twin, vst in (("E_H", "E_VST"), ("H_A", "VST_A"), ("H_F", "VST_F")):
+        at = runs.index(f"final/video/{vst}")
+        assert runs[at + 1] == f"final/video/{twin}"
+        assert rows[at + 1][0] == rows[at][0]  # same group
+    labels = {label for _, label, _ in rows}
+    assert {"EmotionCLIP + HOG-HOF", "Annotation + HOG-HOF", "Face + HOG-HOF"} <= labels

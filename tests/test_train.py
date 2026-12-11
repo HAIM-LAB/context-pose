@@ -93,10 +93,13 @@ def test_training_and_evaluation_cli(make_manifest, tmp_path):
 
 def test_early_stopping_preserves_best(make_manifest, tmp_path, monkeypatch):
     scores = iter([0.5, 0.6, 0.7])
-    monkeypatch.setattr(
-        "asd_contextpose.train.evaluate",
-        lambda *args: {"aggregate": {"mean_mae": next(scores)}, "participants": {}},
-    )
+
+    def evaluate(model, loader, device):  # the training clips are scored too
+        validation = loader.dataset.dataset.split == "val"
+        score = next(scores) if validation else 0.0
+        return {"aggregate": {"mean_mae": score}, "participants": {}}
+
+    monkeypatch.setattr("asd_contextpose.train.evaluate", evaluate)
     output = tmp_path / "early.pt"
     main(
         [

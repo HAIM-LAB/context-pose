@@ -87,7 +87,7 @@ STREAMS = (
 
 
 def binary_table(calls: list[dict], people: dict) -> str:
-    keys = ("accuracy", "balanced_accuracy", "f1", "mcc", "auc")
+    keys = ("balanced_accuracy", "f1", "mcc", "auc")
     models = [r for _, r in calls]
     best = {
         (t, k): max(r[t]["model"][k] for r in models if r[t]["model"][k] is not None)
@@ -101,7 +101,7 @@ def binary_table(calls: list[dict], people: dict) -> str:
         ci = m.get("balanced_accuracy_95ci")
         interval = rf"\ci{{{round(100 * ci[0])}}}{{{round(100 * ci[1])}}}" if ci else ""
         return " & ".join([
-            percent(m["accuracy"], b("accuracy")),
+            percent(m["accuracy"]),  # never bold: balanced accuracy ranks
             percent(m["balanced_accuracy"], b("balanced_accuracy")) + interval,
             number(m["f1"], 2, b("f1")),
             number(m["mcc"], 2, b("mcc")),
