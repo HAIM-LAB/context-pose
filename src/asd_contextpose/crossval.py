@@ -22,12 +22,17 @@ three valence classes and high arousal (`train.class_metrics`). `--holdout`
 manifests (a held-out test set) are scored by every fold's checkpoint, and
 their predictions are stored under `holdout`, one entry per fold and clip,
 for an ensemble over folds and seeds.
+
+`--fold-column` takes fixed folds from the manifest (`tenfold`: F1..F10) and
+`--test-version original` scores only the original clips of each test fold,
+so augmented copies train and validate but are never scored.
 """
 
 import argparse
 import csv
 import json
 import random
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -35,6 +40,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from . import curves
 from . import train as training
 from . import votes as annotator_votes
 from .data import PoseDataset
@@ -58,6 +64,20 @@ def assign_folds(rows: list[dict], folds: int, seed: int) -> dict[str, int]:
             fold_of[participant] = (offset + index) % folds
         offset += len(participants)
     return fold_of
+
+
+def fixed_folds(rows: list[dict], column: str) -> dict[str, int]:
+    """Run index per value of `column`: run k tests the k-th fold from the end.
+
+    With the folds F1..Fn in natural order, run 0 tests Fn and validates on
+    Fn-1 (the next run's test fold); the last run tests F1 and validates on Fn.
+    """
+    labels = sorted({row[column] for row in rows}, key=natural)
+    return {label: len(labels) - 1 - index for index, label in enumerate(labels)}
+
+
+def natural(text: str) -> tuple:
+    return tuple(int(t) if t.isdigit() else t for t in re.split(r"(\d+)", text))
 
 
 def read_rows(manifests: list[Path]) -> tuple[list[dict], list[str]]:
@@ -138,14 +158,32 @@ def main(argv: list[str] | None = None) -> None:
         metavar="COLUMN",
         help="also compare with the training median per value of this column",
     )
+    parser.add_argument(
+        "--fold-column",
+        metavar="COLUMN",
+        help="take the folds from this manifest column (see fixed_folds) instead "
+        "of assigning them; --folds and --fold-seed are then ignored",
+    )
+    parser.add_argument(
+        "--test-version",
+        metavar="VALUE",
+        help="score only the test fold's rows whose `version` column is VALUE "
+        "(the other versions, e.g. augmented copies, only train and validate)",
+    )
     args, train_args = parser.parse_known_args(argv)
-    if args.folds < 3:
-        parser.error("--folds must be at least 3 (evaluation, validation, training)")
 
     rows, fields = read_rows(args.manifests)
     if any(row["split"] == "test" for row in rows):
         parser.error("cross-validation must not use test manifests")
-    fold_of = assign_folds(rows, args.folds, args.fold_seed)
+    if args.fold_column:
+        run_of = fixed_folds(rows, args.fold_column)
+        args.folds = len(run_of)
+        fold_of_row = lambda r: run_of[r[args.fold_column]]  # noqa: E731
+    else:
+        fold_of = assign_folds(rows, args.folds, args.fold_seed)
+        fold_of_row = lambda r: fold_of[r["participant_id"]]  # noqa: E731
+    if args.folds < 3:
+        parser.error("--folds must be at least 3 (evaluation, validation, training)")
     has_votes = all(f"{t}_votes" in fields for t in VOTE_TARGETS)
     device = torch.device(args.device)
     pooled, per_fold, holdout = [], [], []
@@ -153,12 +191,15 @@ def main(argv: list[str] | None = None) -> None:
         inner = (fold + 1) % args.folds
         directory = args.output / f"fold_{fold}"
         parts = {
-            "test": [r for r in rows if fold_of[r["participant_id"]] == fold],
-            "val": [r for r in rows if fold_of[r["participant_id"]] == inner],
+            "test": [
+                r
+                for r in rows
+                if fold_of_row(r) == fold
+                and args.test_version in (None, r.get("version"))
+            ],
+            "val": [r for r in rows if fold_of_row(r) == inner],
         }
-        parts["train"] = [
-            r for r in rows if fold_of[r["participant_id"]] not in (fold, inner)
-        ]
+        parts["train"] = [r for r in rows if fold_of_row(r) not in (fold, inner)]
         for split, part in parts.items():
             write_manifest(directory / f"{split}.csv", part, split, fields)
         print(f"fold {fold}: " + ", ".join(f"{s}={len(p)}" for s, p in parts.items()))
@@ -302,6 +343,7 @@ def main(argv: list[str] | None = None) -> None:
     (args.output / "cv_report.json").write_text(
         json.dumps(report, indent=2, allow_nan=False) + "\n"
     )
+    curves.plot(args.output)
     if objective == "classes":
         print(f"model mean balanced cross-entropy {report['model']['mean_loss']:.4f}")
     elif logits_model:
