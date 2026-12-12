@@ -484,18 +484,18 @@ Each row is one seed (10 fold models; 10 on the test set), as the multi-level ma
 |  | + HOG-HOF maps at stage 4 only | **52%** [35, 67] | 0.36 | **67%** | 46% | 43% | **0.68** | 64% | 61% [49, 74] | 0.46 | 0.21 | 0.67 |
 |  | + HOG-HOF maps, max-pooled to the grid | 37% [23, 55] | 0.30 | 33% | 38% | 38% | 0.61 | 61% | 57% [43, 69] | 0.40 | 0.13 | 0.63 |
 |  | + HOG-HOF as PCA vectors | 38% [27, 54] | 0.39 | 17% | 23% | 74% | 0.65 | 68% | 61% [49, 73] | 0.44 | 0.22 | 0.68 |
-|  | + all hand-crafted as PCA vectors | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| Added to one stream | EmotionCLIP + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | EmotionCLIP + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Face + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Face + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | VLM + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | VLM + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | + all hand-crafted as PCA vectors | 39% [28, 56] | 0.39 | 25% | 15% | 78% | 0.66 | 66% | 60% [47, 71] | 0.42 | 0.18 | 0.67 |
+| Added to one stream | EmotionCLIP + Swin stage maps | 37% [26, 52] | 0.38 | 17% | 15% | 78% | 0.59 | 76% | 63% [53, 72] | 0.43 | 0.31 | 0.68 |
+|  | EmotionCLIP + Swin stage maps + all hand-crafted | 38% [27, 49] | 0.38 | 0% | 31% | 83% | 0.55 | 70% | 60% [48, 73] | 0.41 | 0.21 | 0.67 |
+|  | Annotation + Swin stage maps | 38% [27, 54] | 0.37 | 17% | 23% | 75% | 0.63 | 76% | 76% [65, 85] | 0.63 | 0.47 | **0.79** |
+|  | Annotation + Swin stage maps + all hand-crafted | 35% [25, 49] | 0.33 | 25% | 8% | 72% | 0.57 | 75% | 74% [63, 83] | 0.60 | 0.44 | 0.77 |
+|  | Face + Swin stage maps | 39% [24, 59] | 0.35 | 33% | 31% | 52% | 0.54 | 72% | 68% [56, 78] | 0.53 | 0.34 | 0.70 |
+|  | Face + Swin stage maps + all hand-crafted | 45% [23, 63] | 0.35 | 50% | 38% | 47% | 0.60 | 61% | 66% [55, 76] | 0.52 | 0.29 | 0.70 |
+|  | VLM + Swin stage maps | 36% [24, 54] | 0.33 | 25% | 31% | 53% | 0.55 | 61% | 56% [43, 68] | 0.39 | 0.11 | 0.61 |
+|  | VLM + Swin stage maps + all hand-crafted | 34% [22, 48] | 0.32 | 25% | 23% | 55% | 0.58 | 58% | 54% [42, 68] | 0.37 | 0.08 | 0.59 |
 | Added to the context rows | Annotation + VLM + Swin stage maps | 41% [29, 58] | 0.40 | 17% | 31% | 76% | 0.60 | 72% | 70% [58, 81] | 0.56 | 0.38 | 0.72 |
-|  | Annotation + VLM + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + face + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | Annotation + VLM + Swin stage maps + all hand-crafted | 39% [26, 56] | 0.37 | 25% | 23% | 69% | 0.57 | 75% | 74% [63, 83] | 0.61 | 0.45 | 0.74 |
+|  | Annotation + face + Swin stage maps | 37% [25, 52] | 0.35 | 17% | 23% | 70% | 0.55 | 76% | 75% [64, 85] | 0.62 | 0.47 | 0.76 |
 |  | Annotation + face + Swin stage maps + all hand-crafted | 39% [28, 54] | 0.37 | 17% | 31% | 71% | 0.57 | 78% | **77%** [67, 86] | **0.65** | **0.50** | **0.79** |
 
 
@@ -515,7 +515,18 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_full
 | + HOG-HOF maps at stage 4 only | 8 / 1 / 3 | 4 / 6 / 3 | 46 / 26 / 55 | 23 / 18 | 37 / 74 |
 | + HOG-HOF maps, max-pooled to the grid | 4 / 2 / 6 | 7 / 5 / 1 | 63 / 16 / 48 | 20 / 21 | 38 / 73 |
 | + HOG-HOF as PCA vectors | 2 / 0 / 10 | 5 / 3 / 5 | 27 / 6 / 94 | 19 / 22 | 26 / 85 |
+| + all hand-crafted as PCA vectors | 3 / 0 / 9 | 5 / 2 / 6 | 24 / 4 / 99 | 19 / 22 | 30 / 81 |
+| EmotionCLIP + Swin stage maps | 2 / 0 / 10 | 3 / 2 / 8 | 25 / 3 / 99 | 14 / 27 | 10 / 101 |
+| EmotionCLIP + Swin stage maps + all hand-crafted | 0 / 2 / 10 | 1 / 4 / 8 | 12 / 9 / 106 | 16 / 25 | 21 / 90 |
+| Annotation + Swin stage maps | 2 / 2 / 8 | 4 / 3 / 6 | 23 / 9 / 95 | 31 / 10 | 27 / 84 |
+| Annotation + Swin stage maps + all hand-crafted | 3 / 1 / 8 | 6 / 1 / 6 | 24 / 12 / 91 | 29 / 12 | 26 / 85 |
+| Face + Swin stage maps | 4 / 0 / 8 | 3 / 4 / 6 | 52 / 9 / 66 | 24 / 17 | 25 / 86 |
+| Face + Swin stage maps + all hand-crafted | 6 / 2 / 4 | 5 / 5 / 3 | 49 / 18 / 60 | 32 / 9 | 51 / 60 |
+| VLM + Swin stage maps | 3 / 4 / 5 | 5 / 4 / 4 | 47 / 13 / 67 | 19 / 22 | 38 / 73 |
+| VLM + Swin stage maps + all hand-crafted | 3 / 1 / 8 | 5 / 3 / 5 | 44 / 13 / 70 | 19 / 22 | 42 / 69 |
 | Annotation + VLM + Swin stage maps | 2 / 1 / 9 | 4 / 4 / 5 | 20 / 10 / 97 | 27 / 14 | 28 / 83 |
+| Annotation + VLM + Swin stage maps + all hand-crafted | 3 / 1 / 8 | 4 / 3 / 6 | 27 / 12 / 88 | 30 / 11 | 27 / 84 |
+| Annotation + face + Swin stage maps | 2 / 1 / 9 | 4 / 3 / 6 | 24 / 14 / 89 | 30 / 11 | 25 / 86 |
 | Annotation + face + Swin stage maps + all hand-crafted | 2 / 3 / 7 | 4 / 4 / 5 | 22 / 15 / 90 | 31 / 10 | 24 / 87 |
 
 
@@ -526,7 +537,7 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_full
 | References | Majority class | 33% | 0.28 | 0% | 0% | 100% | 0.50 | 63% | 50% | 0.00 | 0.00 | 0.50 |
 | Stage maps alone and with each hand-crafted group (all four stages) | Swin stage maps (multi-level) only | 38% [19, 68] | 0.37 | **25%** | **29%** | 59% | **0.56** | 76% | **72%** [54, 87] | **0.64** | **0.47** | 0.63 |
 |  | + HOG-HOF maps | 34% [17, 61] | 0.35 | **25%** | 14% | 63% | 0.54 | 53% | 52% [31, 74] | 0.44 | 0.04 | 0.56 |
-|  | + frame-difference maps | **40%** [21, 69] | **0.43** | **25%** | **29%** | 67% | **0.56** | 55% | 57% [38, 77] | 0.51 | 0.14 | 0.59 |
+|  | + frame-difference maps | 40% [21, 69] | 0.43 | **25%** | **29%** | 67% | **0.56** | 55% | 57% [38, 77] | 0.51 | 0.14 | 0.59 |
 |  | + fixed-filter maps | 31% [18, 55] | 0.29 | 0% | **29%** | 63% | 0.53 | 71% | 68% [48, 84] | 0.59 | 0.37 | **0.69** |
 |  | + dense SIFT maps | 26% [15, 45] | 0.25 | 0% | 14% | 63% | 0.50 | 55% | 54% [33, 76] | 0.45 | 0.08 | 0.60 |
 |  | + all hand-crafted maps | 32% [19, 56] | 0.31 | 0% | **29%** | 67% | 0.52 | 71% | 68% [48, 84] | 0.59 | 0.37 | 0.67 |
@@ -536,18 +547,18 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_full
 |  | + HOG-HOF maps at stage 4 only | 35% [17, 64] | 0.33 | **25%** | **29%** | 52% | 0.54 | 55% | 54% [34, 76] | 0.45 | 0.08 | 0.57 |
 |  | + HOG-HOF maps, max-pooled to the grid | 33% [16, 60] | 0.33 | **25%** | 14% | 59% | 0.54 | 55% | 54% [33, 76] | 0.45 | 0.08 | 0.54 |
 |  | + HOG-HOF as PCA vectors | 28% [13, 53] | 0.25 | **25%** | 0% | 59% | 0.52 | 71% | 67% [46, 84] | 0.56 | 0.35 | 0.66 |
-|  | + all hand-crafted as PCA vectors | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| Added to one stream | EmotionCLIP + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | EmotionCLIP + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Face + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Face + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | VLM + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | VLM + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| Added to the context rows | Annotation + VLM + Swin stage maps | **40%** [29, 63] | 0.39 | 0% | **29%** | **93%** | 0.55 | 53% | 51% [31, 72] | 0.40 | 0.01 | 0.57 |
-|  | Annotation + VLM + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + face + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | + all hand-crafted as PCA vectors | 26% [10, 50] | 0.24 | **25%** | 0% | 52% | 0.53 | 74% | 69% [52, 82] | 0.58 | 0.41 | **0.69** |
+| Added to one stream | EmotionCLIP + Swin stage maps | 35% [18, 63] | 0.35 | **25%** | 14% | 67% | **0.56** | 58% | 58% [38, 79] | 0.50 | 0.15 | 0.65 |
+|  | EmotionCLIP + Swin stage maps + all hand-crafted | 31% [18, 55] | 0.29 | 0% | **29%** | 63% | 0.46 | 55% | 56% [36, 78] | 0.48 | 0.11 | 0.67 |
+|  | Annotation + Swin stage maps | 43% [28, 68] | 0.42 | **25%** | 14% | 89% | 0.55 | 47% | 45% [25, 67] | 0.33 | -0.10 | 0.52 |
+|  | Annotation + Swin stage maps + all hand-crafted | 32% [22, 51] | 0.31 | 0% | 14% | 81% | 0.55 | 45% | 44% [24, 68] | 0.36 | -0.11 | 0.49 |
+|  | Face + Swin stage maps | 34% [16, 63] | 0.32 | **25%** | **29%** | 48% | 0.53 | 74% | 70% [52, 85] | 0.62 | 0.42 | 0.59 |
+|  | Face + Swin stage maps + all hand-crafted | 26% [13, 49] | 0.24 | 0% | **29%** | 48% | 0.45 | 53% | 54% [33, 74] | 0.47 | 0.07 | 0.62 |
+|  | VLM + Swin stage maps | 28% [15, 52] | 0.27 | 0% | **29%** | 56% | **0.56** | 66% | 64% [46, 79] | 0.55 | 0.28 | 0.64 |
+|  | VLM + Swin stage maps + all hand-crafted | 23% [12, 42] | 0.23 | 0% | 14% | 56% | 0.45 | 58% | 58% [37, 80] | 0.50 | 0.15 | 0.58 |
+| Added to the context rows | Annotation + VLM + Swin stage maps | 40% [29, 63] | 0.39 | 0% | **29%** | **93%** | 0.55 | 53% | 51% [31, 72] | 0.40 | 0.01 | 0.57 |
+|  | Annotation + VLM + Swin stage maps + all hand-crafted | **49%** [31, 76] | **0.50** | **25%** | **29%** | **93%** | **0.56** | 53% | 51% [31, 72] | 0.40 | 0.01 | 0.58 |
+|  | Annotation + face + Swin stage maps | 38% [26, 62] | 0.35 | **25%** | 0% | 89% | **0.56** | 53% | 49% [31, 70] | 0.36 | -0.02 | 0.51 |
 |  | Annotation + face + Swin stage maps + all hand-crafted | 35% [18, 62] | 0.35 | **25%** | 14% | 67% | **0.56** | 50% | 47% [27, 70] | 0.34 | -0.06 | 0.49 |
 
 
@@ -567,7 +578,18 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_full
 | + HOG-HOF maps at stage 4 only | 1 / 1 / 2 | 1 / 2 / 4 | 6 / 7 / 14 | 7 / 7 | 10 / 14 |
 | + HOG-HOF maps, max-pooled to the grid | 1 / 1 / 2 | 0 / 1 / 6 | 3 / 8 / 16 | 7 / 7 | 10 / 14 |
 | + HOG-HOF as PCA vectors | 1 / 1 / 2 | 1 / 0 / 6 | 9 / 2 / 16 | 7 / 7 | 4 / 20 |
+| + all hand-crafted as PCA vectors | 1 / 1 / 2 | 1 / 0 / 6 | 7 / 6 / 14 | 7 / 7 | 3 / 21 |
+| EmotionCLIP + Swin stage maps | 1 / 1 / 2 | 0 / 1 / 6 | 3 / 6 / 18 | 8 / 6 | 10 / 14 |
+| EmotionCLIP + Swin stage maps + all hand-crafted | 0 / 2 / 2 | 0 / 2 / 5 | 1 / 9 / 17 | 8 / 6 | 11 / 13 |
+| Annotation + Swin stage maps | 1 / 1 / 2 | 2 / 1 / 4 | 2 / 1 / 24 | 5 / 9 | 11 / 13 |
+| Annotation + Swin stage maps + all hand-crafted | 0 / 2 / 2 | 2 / 1 / 4 | 0 / 5 / 22 | 6 / 8 | 13 / 11 |
+| Face + Swin stage maps | 1 / 1 / 2 | 2 / 2 / 3 | 3 / 11 / 13 | 8 / 6 | 4 / 20 |
+| Face + Swin stage maps + all hand-crafted | 0 / 1 / 3 | 1 / 2 / 4 | 1 / 13 / 13 | 8 / 6 | 12 / 12 |
+| VLM + Swin stage maps | 0 / 2 / 2 | 1 / 2 / 4 | 0 / 12 / 15 | 8 / 6 | 7 / 17 |
+| VLM + Swin stage maps + all hand-crafted | 0 / 2 / 2 | 0 / 1 / 6 | 2 / 10 / 15 | 8 / 6 | 10 / 14 |
 | Annotation + VLM + Swin stage maps | 0 / 2 / 2 | 2 / 2 / 3 | 0 / 2 / 25 | 6 / 8 | 10 / 14 |
+| Annotation + VLM + Swin stage maps + all hand-crafted | 1 / 1 / 2 | 2 / 2 / 3 | 1 / 1 / 25 | 6 / 8 | 10 / 14 |
+| Annotation + face + Swin stage maps | 1 / 1 / 2 | 3 / 0 / 4 | 2 / 1 / 24 | 5 / 9 | 9 / 15 |
 | Annotation + face + Swin stage maps + all hand-crafted | 1 / 1 / 2 | 3 / 1 / 3 | 2 / 7 / 18 | 5 / 9 | 10 / 14 |
 
 
@@ -577,27 +599,27 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_full
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | References | Training median | -0.25 | -0.02 | 0.427 | -0.27 | -0.01 | 0.546 | -- | 0.00 | 0.470 | -- | 0.00 | 0.608 |
 | Stage maps alone and with each hand-crafted group (all four stages) | Swin stage maps (multi-level) only | 0.21 | 0.17 | 0.441 | 0.25 | 0.28 | 0.581 | -0.05 | -0.13 | 0.650 | 0.27 | 0.28 | 0.594 |
-|  | + HOG-HOF maps | 0.31 | 0.20 | **0.397** | **0.42** | 0.41 | 0.504 | 0.01 | -0.08 | 0.609 | 0.30 | 0.42 | **0.513** |
+|  | + HOG-HOF maps | 0.31 | 0.20 | 0.397 | 0.42 | 0.41 | 0.504 | 0.01 | -0.08 | 0.609 | 0.30 | 0.42 | 0.513 |
 |  | + frame-difference maps | 0.19 | 0.14 | 0.419 | 0.33 | 0.41 | 0.510 | 0.01 | -0.09 | 0.606 | 0.33 | 0.42 | 0.547 |
 |  | + fixed-filter maps | 0.25 | 0.19 | 0.414 | 0.22 | 0.32 | 0.550 | -0.02 | -0.12 | 0.619 | 0.27 | 0.34 | 0.544 |
-|  | + dense SIFT maps | 0.27 | 0.19 | 0.428 | 0.29 | 0.33 | 0.572 | 0.06 | -0.05 | 0.624 | **0.43** | **0.49** | **0.513** |
+|  | + dense SIFT maps | 0.27 | 0.19 | 0.428 | 0.29 | 0.33 | 0.572 | 0.06 | -0.05 | 0.624 | **0.43** | **0.49** | 0.513 |
 |  | + all hand-crafted maps | 0.29 | 0.17 | 0.424 | 0.26 | 0.28 | 0.555 | 0.03 | -0.06 | 0.634 | 0.38 | 0.46 | 0.514 |
-| HOG-HOF by stage, pooling and form | + HOG-HOF maps at stage 1 only | **0.35** | **0.21** | 0.425 | 0.25 | 0.31 | 0.565 | **0.12** | **0.00** | **0.580** | 0.34 | 0.41 | 0.558 |
+| HOG-HOF by stage, pooling and form | + HOG-HOF maps at stage 1 only | 0.35 | 0.21 | 0.425 | 0.25 | 0.31 | 0.565 | 0.12 | 0.00 | 0.580 | 0.34 | 0.41 | 0.558 |
 |  | + HOG-HOF maps at stage 2 only | 0.26 | 0.16 | 0.444 | 0.28 | 0.34 | 0.523 | 0.09 | -0.03 | 0.601 | 0.32 | 0.39 | 0.562 |
-|  | + HOG-HOF maps at stage 3 only | 0.29 | 0.19 | 0.451 | 0.29 | 0.31 | 0.553 | 0.11 | **0.00** | 0.612 | 0.33 | 0.40 | 0.566 |
+|  | + HOG-HOF maps at stage 3 only | 0.29 | 0.19 | 0.451 | 0.29 | 0.31 | 0.553 | 0.11 | 0.00 | 0.612 | 0.33 | 0.40 | 0.566 |
 |  | + HOG-HOF maps at stage 4 only | 0.14 | 0.17 | 0.440 | 0.29 | 0.35 | 0.541 | 0.09 | -0.11 | 0.637 | 0.39 | 0.43 | 0.551 |
-|  | + HOG-HOF maps, max-pooled to the grid | 0.31 | 0.20 | **0.397** | **0.42** | **0.42** | **0.503** | 0.00 | -0.08 | 0.609 | 0.29 | 0.42 | **0.513** |
-|  | + HOG-HOF as PCA vectors | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | + all hand-crafted as PCA vectors | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| Added to one stream | EmotionCLIP + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | EmotionCLIP + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Face + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Face + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | VLM + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | VLM + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| Added to the context rows | Annotation + VLM + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + VLM + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + face + Swin stage maps | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | Annotation + face + Swin stage maps + all hand-crafted | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | + HOG-HOF maps, max-pooled to the grid | 0.31 | 0.20 | 0.397 | 0.42 | 0.42 | **0.503** | 0.00 | -0.08 | 0.609 | 0.29 | 0.42 | 0.513 |
+|  | + HOG-HOF as PCA vectors | 0.12 | 0.07 | 0.480 | 0.27 | 0.27 | 0.581 | 0.07 | -0.06 | 0.618 | 0.40 | 0.45 | 0.500 |
+|  | + all hand-crafted as PCA vectors | 0.14 | 0.13 | 0.453 | 0.30 | 0.30 | 0.538 | 0.03 | -0.10 | 0.644 | 0.40 | 0.43 | **0.498** |
+| Added to one stream | EmotionCLIP + Swin stage maps | **0.46** | 0.29 | 0.364 | 0.30 | 0.32 | 0.506 | **0.22** | 0.09 | 0.511 | 0.34 | 0.37 | 0.549 |
+|  | EmotionCLIP + Swin stage maps + all hand-crafted | 0.44 | 0.26 | **0.362** | 0.27 | 0.37 | 0.541 | 0.17 | 0.09 | 0.491 | 0.34 | 0.42 | 0.559 |
+|  | Annotation + Swin stage maps | 0.41 | 0.35 | 0.385 | 0.29 | 0.30 | 0.550 | 0.13 | 0.32 | 0.466 | -0.01 | 0.04 | 0.715 |
+|  | Annotation + Swin stage maps + all hand-crafted | 0.40 | 0.32 | 0.401 | 0.32 | 0.32 | 0.583 | 0.04 | **0.33** | **0.453** | -0.01 | 0.14 | 0.674 |
+|  | Face + Swin stage maps | 0.17 | 0.17 | 0.464 | 0.27 | 0.33 | 0.572 | -0.03 | -0.12 | 0.644 | 0.26 | 0.29 | 0.591 |
+|  | Face + Swin stage maps + all hand-crafted | 0.32 | 0.21 | 0.401 | 0.20 | 0.33 | 0.539 | 0.02 | -0.08 | 0.630 | 0.39 | 0.45 | 0.504 |
+|  | VLM + Swin stage maps | 0.13 | 0.11 | 0.447 | 0.36 | 0.39 | 0.540 | 0.02 | -0.11 | 0.607 | 0.37 | 0.48 | 0.509 |
+|  | VLM + Swin stage maps + all hand-crafted | 0.31 | 0.19 | 0.413 | 0.23 | 0.31 | 0.580 | 0.02 | -0.15 | 0.648 | 0.33 | 0.44 | 0.514 |
+| Added to the context rows | Annotation + VLM + Swin stage maps | 0.42 | 0.35 | 0.402 | **0.46** | **0.44** | 0.545 | 0.10 | 0.31 | 0.459 | 0.02 | 0.19 | 0.681 |
+|  | Annotation + VLM + Swin stage maps + all hand-crafted | 0.44 | **0.39** | 0.408 | 0.40 | **0.44** | 0.548 | 0.12 | 0.31 | 0.471 | -0.03 | 0.13 | 0.689 |
+|  | Annotation + face + Swin stage maps | 0.41 | 0.34 | 0.418 | 0.41 | 0.42 | 0.548 | 0.13 | 0.27 | 0.507 | -0.03 | 0.09 | 0.701 |
+|  | Annotation + face + Swin stage maps + all hand-crafted | 0.42 | 0.34 | 0.392 | 0.40 | 0.41 | 0.562 | 0.09 | 0.32 | 0.455 | -0.02 | 0.15 | 0.672 |
