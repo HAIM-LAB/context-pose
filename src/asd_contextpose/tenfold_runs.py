@@ -16,6 +16,10 @@ and to annotation + face, and all of them together (STREAM_ROWS). The
 multi-level rows hold about 20 GB of maps per process, so run them alone
 (`--only ML --workers 1`).
 
+`--set full` reruns every row of the new_clips report except the motion
+variants (`new_clips_tables.sections`) with the flags recorded in its
+new_clips runs, on the stream samples, into `checkpoints/tenfold/*/full/`.
+
     uv run python -m asd_contextpose.tenfold_runs --workers 6
     uv run python -m asd_contextpose.tenfold_runs --only cls/A --workers 5
     uv run python -m asd_contextpose.tenfold_runs --device cpu --workers 12
@@ -23,6 +27,7 @@ multi-level rows hold about 20 GB of maps per process, so run them alone
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -83,6 +88,102 @@ STREAM_ROWS = {
 }
 
 
+NEW_RUNS = ROOT / "checkpoints" / "new"  # the new_clips runs (`new_clips_runs`)
+VST, HOGHOF = ["--stream", "vst:1024"], ["--stream", "hoghof:274"]
+MOTION, GUIDED = ["--stream", "motion:53"], ["--stream", "vst_motion:1024"]
+STAGES = ["--multilevel", "1,2,3,4"]
+CRAFTED = [*STAGES, "--handcrafted", "hog,hof,diff,filters,sift"]
+# Rows the new_clips runs lack, so every stream meets every context: run ->
+# (template run, its stream flags, the replacement). The HOG-HOF twins of VST
+# rows (as `new_clips_runs`), the motion and motion-guided VST rows added to
+# one stream, and the Swin stage maps added to one stream.
+DERIVED = {
+    "final/video/E_H": ("final/video/E_VST", VST, HOGHOF),
+    "final/video/H_A": ("final/video/VST_A", VST, HOGHOF),
+    "final/video/H_F": ("final/video/VST_F", VST, HOGHOF),
+    "final/video/H_AVF": ("final/video/VST_AVF", VST, HOGHOF),
+    "motion/fin/E_SM": ("motion/fin/E_M", MOTION, GUIDED),
+    "motion/fin/E_SM_AF": ("motion/fin/E_M_AF", MOTION, GUIDED),
+    "motion/fin/SM_AVF": ("motion/fin/M_AVF", MOTION, GUIDED),
+    **{
+        f"motion/fin/{new}_{c}": (f"final/video/VST_{c}", VST, stream)
+        for new, stream in (("M", MOTION), ("SM", GUIDED))
+        for c in "AFV"
+    },
+    **{
+        f"multilevel/{c}_{new}": (template, VST, maps)
+        for new, maps in (("ML", STAGES), ("ML_ALL", CRAFTED))
+        for c, template in (("E", "final/video/E_VST"), ("A", "final/video/VST_A"),
+                            ("F", "final/video/VST_F"), ("V", "final/video/VST_V"))
+    },
+}  # fmt: skip
+
+
+def full_runs() -> list[str]:
+    """Run folders of the new_clips report's rows, without the motion variants,
+    and the DERIVED rows."""
+    from asd_contextpose import new_clips_tables
+
+    runs = {}
+    for key, _, rows in new_clips_tables.sections():
+        if key != "variants":
+            runs.update(dict.fromkeys(run for _, _, run in rows))
+    return list({**runs, **dict.fromkeys(DERIVED)})
+
+
+def recorded(short: str, run: str) -> list[str]:
+    """Train flags (without the seed) of a new_clips run or a DERIVED row."""
+    source, old, new = DERIVED.get(run, (run, None, None))
+    report = NEW_RUNS / short / source / "seed1" / "cv_report.json"
+    flags = json.loads(report.read_text())["train_args"]
+    at = flags.index("--seed")
+    flags = flags[:at] + flags[at + 2 :]
+    if old:
+        at = next(i for i in range(len(flags)) if flags[i : i + len(old)] == old)
+        flags = flags[:at] + new + flags[at + len(old) :]
+    return flags
+
+
+def options(flags: list[str]) -> frozenset:
+    """A flag list as a set of (option, value), without `--loss` for classes."""
+    pairs, i = [], 0
+    while i < len(flags):
+        value = flags[i + 1] if i + 1 < len(flags) and not flags[i + 1].startswith("--") else None  # fmt: skip
+        pairs.append((flags[i], value))
+        i += 1 if value is None else 2
+    if ("--objective", "classes") in pairs:  # `--loss` only shapes regression
+        pairs = [p for p in pairs if p[0] != "--loss"]
+    return frozenset(pairs)
+
+
+def full_folders() -> dict[str, str]:
+    """new_clips run -> its 10-fold run folder (under cls/ and reg/).
+
+    A row whose flags equal, for both objectives, those of a core or stream row
+    reuses that row's folder; the others get `full/<run>`.
+    """
+    core = jobs() + jobs(STREAM_ROWS, STREAM_DATA, "streams/")
+    have = {options(job["flags"]): job["name"] for job in core}
+    out = {}
+    for run in full_runs():
+        found = {have.get(options(recorded(s, run)), "").partition("/")[2] for s in OBJECTIVES}  # fmt: skip
+        out[run] = found.pop() if len(found) == 1 and "" not in found else f"full/{run}"
+    return out
+
+
+def full_jobs() -> list[dict]:
+    """Every row of the new_clips report with its recorded flags (`--set full`)."""
+    return [
+        {
+            "name": f"{short}/{folder}",
+            "data": STREAM_DATA,
+            "flags": recorded(short, run),
+        }  # fmt: skip
+        for short in OBJECTIVES
+        for run, folder in full_folders().items()
+    ]
+
+
 def jobs(rows: dict = ROWS, data: Path = DATA, prefix: str = "") -> list[dict]:
     return [
         {
@@ -140,9 +241,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
     parser.add_argument("--device", default="cuda", help="cpu when the GPU is busy")
-    parser.add_argument("--set", choices=("avf", "streams"), default="avf")
+    parser.add_argument("--set", choices=("avf", "streams", "full"), default="avf")
     args = parser.parse_args(argv)
-    found = jobs() if args.set == "avf" else jobs(STREAM_ROWS, STREAM_DATA, "streams/")
+    found = {
+        "avf": jobs,
+        "streams": lambda: jobs(STREAM_ROWS, STREAM_DATA, "streams/"),
+        "full": full_jobs,
+    }[args.set]()
     todo = [
         {**job, "flags": [*job["flags"], "--gpu-memory-gb", str(args.gpu_memory_gb)]}
         if args.gpu_memory_gb

@@ -58,7 +58,7 @@ STREAM_GROUPS = {
     "AF": "Added to annotation + face",
 }
 # How each new input is computed; printed with the section's first table.
-STREAM_NOTE = (
+INPUTS = (
     "Inputs, all on a square crop of 4.5 shoulder widths around the child, placed "
     "from the EQFormer face track (full frame where the track follows another "
     "person throughout): EmotionCLIP = frozen EmotionCLIP ViT-B/32 frame "
@@ -75,9 +75,17 @@ STREAM_NOTE = (
     "divergence, and the removed camera motion; Multi-level = the four Swin3D-B "
     "stage maps with spatially aligned hand-crafted maps (HOG, HOF, frame "
     "difference, fixed Sobel / Laplacian / Gabor filters, dense SIFT), fused by "
-    "per-stage adapters. Rows with multi-level maps train slowly on the shared "
-    "GPU, so they have fewer seeds (multi-level alone 2, the others 1; all "
-    "other rows 5) and no regression models."
+    "per-stage adapters."
+)
+STREAM_NOTE = (
+    f"{INPUTS} Rows with multi-level maps train slowly on the shared GPU, so "
+    "they have fewer seeds (multi-level alone 2, the others 1; all other rows "
+    "5) and no regression models."
+)
+MULTILEVEL_NOTE = (
+    "Each row is one seed (10 fold models; 10 on the test set), as the "
+    "multi-level maps train slowly (+ all hand-crafted maps: 2 seeds for "
+    "classes); all other sections average 5 seeds."
 )
 
 
@@ -123,6 +131,89 @@ def sections() -> list[tuple[str, str, list[tuple[str, str, str]], str]]:
             STREAM_NOTE,
         ),  # fmt: skip
     ]
+
+
+MOTION_ONE = "Added to one stream"
+SWIN, SWIN_ALL = "Swin stage maps", "Swin stage maps + all hand-crafted"
+# tenfold_runs.DERIVED rows: section -> [(row run it follows, group, label, run)].
+EXTRA_ROWS = {
+    "video": [
+        (
+            "final/video/VST_AVF",
+            "Added to the best rows",
+            "Annotation + VLM + face + HOG-HOF",
+            "final/video/H_AVF",
+        ),  # fmt: skip
+    ],
+    "motion": [
+        ("motion/fin/E_M", None, "EmotionCLIP + motion-guided VST", "motion/fin/E_SM"),
+        ("motion/fin/E_SM", MOTION_ONE, "Annotation + motion", "motion/fin/M_A"),
+        (
+            "motion/fin/M_A",
+            MOTION_ONE,
+            "Annotation + motion-guided VST",
+            "motion/fin/SM_A",
+        ),  # fmt: skip
+        ("motion/fin/SM_A", MOTION_ONE, "Face + motion", "motion/fin/M_F"),
+        ("motion/fin/M_F", MOTION_ONE, "Face + motion-guided VST", "motion/fin/SM_F"),
+        ("motion/fin/SM_F", MOTION_ONE, "VLM + motion", "motion/fin/M_V"),
+        ("motion/fin/M_V", MOTION_ONE, "VLM + motion-guided VST", "motion/fin/SM_V"),
+        (
+            "motion/fin/E_M_AF",
+            None,
+            "EmotionCLIP + annotation + face + motion-guided VST",
+            "motion/fin/E_SM_AF",
+        ),  # fmt: skip
+        (
+            "motion/fin/M_AVF",
+            None,
+            "Annotation + VLM + face + motion-guided VST",
+            "motion/fin/SM_AVF",
+        ),  # fmt: skip
+    ],
+    "multilevel": [
+        (after, MOTION_ONE, f"{name} + {maps}", f"multilevel/{c}_{suffix}")
+        for after, (c, name), (suffix, maps) in zip(
+            ["multilevel/ML_ALL_PCA"]
+            + [f"multilevel/{c}_{s}" for c in "EAFV" for s in ("ML", "ML_ALL")][
+                :-1
+            ],  # fmt: skip
+            [
+                (c, n)
+                for c, n in zip("EAFV", ("EmotionCLIP", "Annotation", "Face", "VLM"))
+                for _ in (0, 1)
+            ],  # fmt: skip
+            [("ML", SWIN), ("ML_ALL", SWIN_ALL)] * 4,
+        )
+    ],
+}
+
+
+def with_extra(
+    key: str, rows: list[tuple[str, str, str]]
+) -> list[tuple[str, str, str]]:
+    """Insert a section's EXTRA_ROWS after the rows they follow (group None = theirs)."""
+    rows = list(rows)
+    for after, group, name, run in EXTRA_ROWS.get(key, []):
+        at = next(i for i, row in enumerate(rows) if row[2] == after)
+        rows.insert(at + 1, (group or rows[at][0], name, run))
+    return rows
+
+
+def full_sections() -> list[tuple[str, str, list[tuple[str, str, str]], str]]:
+    """The new_clips report's sections and rows on the 10-fold runs (`--set full`)."""
+    from asd_contextpose.tenfold_runs import full_folders
+
+    folders, out = full_folders(), []
+    for key, title, rows in nct.sections():
+        if key == "variants":  # their features are not extracted for this dataset
+            continue
+        rows = with_extra(key, rows)
+        note = {"video": INPUTS, "motion": INPUTS, "multilevel": MULTILEVEL_NOTE}.get(
+            key, ""
+        )
+        out.append((key, title, [(g, name, folders[run]) for g, name, run in rows], note))  # fmt: skip
+    return out
 
 
 def calls(run: str, split: str) -> tuple[np.ndarray, np.ndarray] | None:
@@ -175,8 +266,10 @@ def confusion_figure(rows, matrices: dict, split: str, path: Path) -> None:
         draw(left, matrices[run]["valence"], VALENCE, textwrap.fill(f"{name}: valence", 40))  # fmt: skip
         draw(right, matrices[run]["arousal"], AROUSAL, textwrap.fill(f"{name}: arousal", 26))  # fmt: skip
     where = "10-fold cross-validation (152 clips)" if split == "cv" else "held-out test set (38 clips)"  # fmt: skip
-    fig.suptitle(f"Confusion matrices, {where}", fontsize=9, color=INK)
-    fig.tight_layout(rect=(0, 0, 1, 1 - 0.25 / len(shown)))  # room for the title
+    # The title and its room are fixed in inches, as the figure grows with rows.
+    inches = fig.get_figheight()
+    fig.suptitle(f"Confusion matrices, {where}", fontsize=9, color=INK, y=1 - 0.1 / inches, va="top")  # fmt: skip
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.4 / inches))
     fig.savefig(path, dpi=160)
     plt.close(fig)
 
@@ -242,13 +335,20 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--output", type=Path, default=ROOT / "reports/tenfold_results.tex")  # fmt: skip
-    parser.add_argument("--markdown", type=Path, default=ROOT / "reports/tenfold_results.md")  # fmt: skip
+    parser.add_argument("--set", choices=("core", "full"), default="core",
+                        help="full: the new_clips report's rows (tenfold_runs --set full)")  # fmt: skip
+    parser.add_argument("--output", type=Path, help="default reports/tenfold[_full]_results.tex")  # fmt: skip
+    parser.add_argument(
+        "--markdown", type=Path, help="default: the .md beside --output"
+    )
     parser.add_argument("--figures", type=Path, default=ROOT / "reports/figures")
     parser.add_argument("--json", type=Path, help="also write the metrics as JSON")
     args = parser.parse_args(argv)
+    stem = "tenfold" if args.set == "core" else "tenfold_full"
+    args.output = args.output or ROOT / f"reports/{stem}_results.tex"
+    args.markdown = args.markdown or args.output.with_suffix(".md")
 
-    all_sections = sections()
+    all_sections = sections() if args.set == "core" else full_sections()
     runs = sorted({run for _, _, rows, _ in all_sections for *_, run in rows})
     results = {run: nct.evaluate(run, OUTPUT) for run in runs}
     finished = [r for r in runs if {"cls_cv", "reg_cv"} <= results[r].keys()]
@@ -268,7 +368,7 @@ def main(argv: list[str] | None = None) -> None:
         "Generated by `uv run python -m asd_contextpose.tenfold_tables`. "
         "V = valence (negative / neutral / positive), A = arousal (high >= 0 / low). "
         "Bold: best model value in the column (never plain accuracy); brackets: 95% "
-        "participant-bootstrap interval. See `reports/tenfold_results.tex` for the protocol.\n",
+        f"participant-bootstrap interval. See `reports/{stem}_results.tex` for the protocol.\n",
         f"**Known limitation.** {LIMITATION}\n",
     ]
     tables = (
@@ -289,7 +389,7 @@ def main(argv: list[str] | None = None) -> None:
             latex.append(
                 nct.latex_table(
                     rows, results, refs, split, columns,
-                    f"tab:tenfold_{key}_{split}", caption,
+                    f"tab:{stem}_{key}_{split}", caption,
                 )
             )  # fmt: skip
             markdown += [
@@ -298,7 +398,7 @@ def main(argv: list[str] | None = None) -> None:
             ]
             if split.startswith("cls"):
                 part = split.removeprefix("cls_")
-                figure = args.figures / f"tenfold_{key}_confusion_{part}.png"
+                figure = args.figures / f"{stem}_{key}_confusion_{part}.png"
                 confusion_figure(rows, matrices[part], part, figure)
                 markdown += [
                     f"\nConfusion matrices (rows true, columns predicted): "
