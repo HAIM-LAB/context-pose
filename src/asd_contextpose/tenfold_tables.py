@@ -75,8 +75,9 @@ STREAM_NOTE = (
     "divergence, and the removed camera motion; Multi-level = the four Swin3D-B "
     "stage maps with spatially aligned hand-crafted maps (HOG, HOF, frame "
     "difference, fixed Sobel / Laplacian / Gabor filters, dense SIFT), fused by "
-    "per-stage adapters. Rows with multi-level maps average 3 seeds (30 models "
-    "on the test set), as they train slowly on the shared GPU; all others 5."
+    "per-stage adapters. Rows with multi-level maps train slowly on the shared "
+    "GPU, so they have fewer seeds (multi-level alone 2, the others 1; all "
+    "other rows 5) and no regression models."
 )
 
 
@@ -102,8 +103,7 @@ def label(streams: str) -> str:
 def stream_label(name: str) -> tuple[str, str]:
     """(group, label) of a STREAM_ROWS name."""
     if name.startswith("ALL"):
-        text = "All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face"  # fmt: skip
-        return "All streams", text + (", stream dropout 0.3" if "sdrop" in name else "")  # fmt: skip
+        return "All streams", "All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face"  # fmt: skip
     new, _, context = name.partition("_")
     added = {"AV": " + annotation + VLM", "AF": " + annotation + face"}.get(context, "")
     return STREAM_GROUPS[context], NEW_NAMES[new] + added

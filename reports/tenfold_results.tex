@@ -116,7 +116,7 @@ Annotation + VLM + face & 0.46 & \best{0.38} & 0.388 & \best{0.37} & \best{0.38}
 \clearpage\section*{EmotionCLIP, video, motion and multi-level streams}
 \begin{table}[p]
 \centering
-\caption{EmotionCLIP, video, motion and multi-level streams: classes, 10-fold cross-validation (152 clips). Inputs, all on a square crop of 4.5 shoulder widths around the child, placed from the EQFormer face track (full frame where the track follows another person throughout): EmotionCLIP = frozen EmotionCLIP ViT-B/32 frame embeddings with a subject mask over the child (subject input); VST = frozen Kinetics-400 Video Swin Transformer (Swin3D-B), last stage averaged over a 1 s window of 16 frames at 15 fps; HOG-HOF = histograms of oriented gradients of the window's middle frame and of Farneback optical flow over the window with the crop's median flow (camera motion) removed, on a 4 x 4 grid; Motion descriptor = Farneback dense optical flow over a 2 s window (32 frames at 15 fps) of the grey 96 px crop, with each frame pair's median flow (camera motion and whole-body drift) removed, summarised as per-cell motion energy, a time-exposure image, the energy time course and its spectral band shares and dominant frequency, flow direction, curl and divergence, and the removed camera motion; Multi-level = the four Swin3D-B stage maps with spatially aligned hand-crafted maps (HOG, HOF, frame difference, fixed Sobel / Laplacian / Gabor filters, dense SIFT), fused by per-stage adapters. Rows with multi-level maps average 3 seeds (30 models on the test set), as they train slowly on the shared GPU; all others 5.}
+\caption{EmotionCLIP, video, motion and multi-level streams: classes, 10-fold cross-validation (152 clips). Inputs, all on a square crop of 4.5 shoulder widths around the child, placed from the EQFormer face track (full frame where the track follows another person throughout): EmotionCLIP = frozen EmotionCLIP ViT-B/32 frame embeddings with a subject mask over the child (subject input); VST = frozen Kinetics-400 Video Swin Transformer (Swin3D-B), last stage averaged over a 1 s window of 16 frames at 15 fps; HOG-HOF = histograms of oriented gradients of the window's middle frame and of Farneback optical flow over the window with the crop's median flow (camera motion) removed, on a 4 x 4 grid; Motion descriptor = Farneback dense optical flow over a 2 s window (32 frames at 15 fps) of the grey 96 px crop, with each frame pair's median flow (camera motion and whole-body drift) removed, summarised as per-cell motion energy, a time-exposure image, the energy time course and its spectral band shares and dominant frequency, flow direction, curl and divergence, and the removed camera motion; Multi-level = the four Swin3D-B stage maps with spatially aligned hand-crafted maps (HOG, HOF, frame difference, fixed Sobel / Laplacian / Gabor filters, dense SIFT), fused by per-stage adapters. Rows with multi-level maps train slowly on the shared GPU, so they have fewer seeds (multi-level alone 2, the others 1; all other rows 5) and no regression models.}
 \label{tab:tenfold_streams_cls_cv}
 \resizebox{\linewidth}{!}{%
 \begin{tabular}{lrrrrrrrrrrr}
@@ -129,8 +129,8 @@ Streams & Bal. acc. & Macro-F1 & Rec. neg. & Rec. neu. & Rec. pos. & AUC & Acc. 
 Majority class & 33\% & 0.30 & 0\% & 0\% & 100\% & 0.50 & 73\% & 50\% & 0.00 & 0.00 & 0.50 \\
 \midrule
 \multicolumn{12}{l}{\emph{First-stage references}} \\
-Annotation + VLM & \best{49\%}\ci{35}{68} & \best{0.47} & \best{25\%} & \best{38\%} & 83\% & \best{0.68} & 78\% & \best{74\%}\ci{64}{83} & 0.61 & 0.46 & 0.75 \\
-Annotation + face & 42\%\ci{30}{58} & 0.40 & \best{25\%} & 23\% & 77\% & 0.61 & 78\% & \best{74\%}\ci{66}{82} & \best{0.62} & \best{0.47} & 0.76 \\
+Annotation + VLM & \best{49\%}\ci{35}{68} & \best{0.47} & \best{25\%} & \best{38\%} & 83\% & \best{0.68} & 78\% & 74\%\ci{64}{83} & 0.61 & 0.46 & 0.75 \\
+Annotation + face & 42\%\ci{30}{58} & 0.40 & \best{25\%} & 23\% & 77\% & 0.61 & 78\% & 74\%\ci{66}{82} & 0.62 & 0.47 & 0.76 \\
 Annotation + VLM + face & 45\%\ci{31}{62} & 0.43 & 17\% & \best{38\%} & 80\% & 0.62 & 75\% & 73\%\ci{63}{83} & 0.60 & 0.43 & 0.76 \\
 \midrule
 \multicolumn{12}{l}{\emph{Alone}} \\
@@ -138,25 +138,24 @@ EmotionCLIP & 37\%\ci{28}{48} & 0.38 & 0\% & 23\% & 87\% & 0.64 & 76\% & 67\%\ci
 VST & 42\%\ci{32}{57} & 0.45 & 17\% & 15\% & 95\% & \best{0.68} & 71\% & 59\%\ci{49}{69} & 0.37 & 0.20 & 0.67 \\
 HOG-HOF & 34\%\ci{26}{46} & 0.35 & 0\% & 23\% & 80\% & 0.57 & 62\% & 55\%\ci{43}{65} & 0.36 & 0.09 & 0.59 \\
 Motion descriptor & 27\%\ci{14}{40} & 0.25 & \best{25\%} & 8\% & 49\% & 0.47 & 55\% & 52\%\ci{41}{62} & 0.35 & 0.03 & 0.53 \\
-Multi-level (Swin stage maps + hand-crafted maps) & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+Multi-level (Swin stage maps + hand-crafted maps) & 39\%\ci{27}{52} & 0.38 & 8\% & 31\% & 78\% & 0.56 & 72\% & 63\%\ci{51}{74} & 0.45 & 0.27 & 0.64 \\
 \midrule
 \multicolumn{12}{l}{\emph{Added to annotation + VLM}} \\
 EmotionCLIP + annotation + VLM & 40\%\ci{30}{55} & 0.40 & 17\% & 15\% & 87\% & 0.63 & 75\% & 68\%\ci{57}{78} & 0.53 & 0.36 & 0.73 \\
-VST + annotation + VLM & 45\%\ci{34}{60} & \best{0.47} & 17\% & 23\% & \best{96\%} & 0.64 & 78\% & 73\%\ci{61}{83} & 0.60 & 0.45 & \best{0.77} \\
+VST + annotation + VLM & 45\%\ci{34}{60} & \best{0.47} & 17\% & 23\% & \best{96\%} & 0.64 & 78\% & 73\%\ci{61}{83} & 0.60 & 0.45 & 0.77 \\
 HOG-HOF + annotation + VLM & 41\%\ci{31}{57} & 0.42 & 17\% & 23\% & 84\% & 0.61 & 74\% & 68\%\ci{58}{77} & 0.53 & 0.35 & 0.75 \\
 Motion descriptor + annotation + VLM & 40\%\ci{30}{56} & 0.39 & \best{25\%} & 15\% & 81\% & 0.59 & 71\% & 69\%\ci{58}{78} & 0.54 & 0.34 & 0.75 \\
-Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM & 41\%\ci{28}{58} & 0.39 & \best{25\%} & 23\% & 74\% & 0.59 & 78\% & 76\%\ci{64}{85} & 0.64 & 0.49 & 0.77 \\
 \midrule
 \multicolumn{12}{l}{\emph{Added to annotation + face}} \\
-EmotionCLIP + annotation + face & 41\%\ci{31}{54} & 0.42 & 17\% & 23\% & 83\% & 0.58 & 75\% & 73\%\ci{62}{82} & 0.60 & 0.43 & \best{0.77} \\
-VST + annotation + face & 46\%\ci{33}{62} & 0.46 & 17\% & 31\% & 90\% & 0.63 & 75\% & \best{74\%}\ci{62}{83} & 0.60 & 0.44 & \best{0.77} \\
-HOG-HOF + annotation + face & 38\%\ci{28}{51} & 0.37 & 17\% & 15\% & 81\% & 0.60 & 76\% & 71\%\ci{60}{82} & 0.58 & 0.42 & \best{0.77} \\
-Motion descriptor + annotation + face & 34\%\ci{25}{48} & 0.34 & 17\% & 15\% & 71\% & 0.57 & 74\% & 73\%\ci{62}{82} & 0.59 & 0.42 & \best{0.77} \\
-Multi-level (Swin stage maps + hand-crafted maps) + annotation + face & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+EmotionCLIP + annotation + face & 41\%\ci{31}{54} & 0.42 & 17\% & 23\% & 83\% & 0.58 & 75\% & 73\%\ci{62}{82} & 0.60 & 0.43 & 0.77 \\
+VST + annotation + face & 46\%\ci{33}{62} & 0.46 & 17\% & 31\% & 90\% & 0.63 & 75\% & 74\%\ci{62}{83} & 0.60 & 0.44 & 0.77 \\
+HOG-HOF + annotation + face & 38\%\ci{28}{51} & 0.37 & 17\% & 15\% & 81\% & 0.60 & 76\% & 71\%\ci{60}{82} & 0.58 & 0.42 & 0.77 \\
+Motion descriptor + annotation + face & 34\%\ci{25}{48} & 0.34 & 17\% & 15\% & 71\% & 0.57 & 74\% & 73\%\ci{62}{82} & 0.59 & 0.42 & 0.77 \\
+Multi-level (Swin stage maps + hand-crafted maps) + annotation + face & 39\%\ci{28}{54} & 0.37 & 17\% & 31\% & 71\% & 0.57 & 78\% & \best{77\%}\ci{67}{86} & \best{0.65} & \best{0.50} & \best{0.79} \\
 \midrule
 \multicolumn{12}{l}{\emph{All streams}} \\
-All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
-All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face, stream dropout 0.3 & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face & 41\%\ci{32}{53} & 0.40 & 17\% & 23\% & 83\% & 0.64 & 78\% & 76\%\ci{64}{85} & 0.64 & 0.49 & 0.78 \\
 \bottomrule
 \end{tabular}%
 }
@@ -183,29 +182,28 @@ Annotation + face & 51\%\ci{30}{71} & 0.48 & \best{50\%} & 14\% & 89\% & 0.65 & 
 Annotation + VLM + face & 45\%\ci{31}{65} & 0.47 & 25\% & 14\% & \best{96\%} & \best{0.73} & 45\% & 46\%\ci{25}{69} & 0.40 & $-$0.08 & 0.49 \\
 \midrule
 \multicolumn{12}{l}{\emph{Alone}} \\
-EmotionCLIP & 35\%\ci{18}{63} & 0.36 & 25\% & 14\% & 67\% & 0.58 & 58\% & 59\%\ci{40}{80} & 0.53 & 0.18 & \best{0.66} \\
-VST & 29\%\ci{18}{49} & 0.29 & 0\% & 14\% & 74\% & 0.51 & 71\% & \best{67\%}\ci{49}{81} & \best{0.56} & \best{0.35} & 0.64 \\
+EmotionCLIP & 35\%\ci{18}{63} & 0.36 & 25\% & 14\% & 67\% & 0.58 & 58\% & 59\%\ci{40}{80} & 0.53 & 0.18 & 0.66 \\
+VST & 29\%\ci{18}{49} & 0.29 & 0\% & 14\% & 74\% & 0.51 & 71\% & 67\%\ci{49}{81} & 0.56 & 0.35 & 0.64 \\
 HOG-HOF & 23\%\ci{18}{30} & 0.23 & 0\% & 0\% & 70\% & 0.40 & 61\% & 54\%\ci{36}{71} & 0.35 & 0.09 & 0.60 \\
 Motion descriptor & 29\%\ci{14}{51} & 0.28 & 25\% & 0\% & 63\% & 0.56 & 55\% & 48\%\ci{30}{65} & 0.26 & $-$0.04 & 0.47 \\
-Multi-level (Swin stage maps + hand-crafted maps) & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+Multi-level (Swin stage maps + hand-crafted maps) & 32\%\ci{19}{56} & 0.31 & 0\% & \best{29\%} & 67\% & 0.52 & 71\% & \best{68\%}\ci{48}{84} & \best{0.59} & \best{0.37} & \best{0.67} \\
 \midrule
 \multicolumn{12}{l}{\emph{Added to annotation + VLM}} \\
 EmotionCLIP + annotation + VLM & 36\%\ci{28}{53} & 0.35 & 0\% & 14\% & 93\% & 0.59 & 58\% & 55\%\ci{34}{78} & 0.43 & 0.10 & 0.60 \\
 VST + annotation + VLM & 36\%\ci{28}{51} & 0.35 & 0\% & 14\% & 93\% & 0.57 & 66\% & 58\%\ci{43}{74} & 0.38 & 0.20 & 0.56 \\
 HOG-HOF + annotation + VLM & 47\%\ci{28}{70} & 0.49 & 25\% & \best{29\%} & 89\% & 0.60 & 63\% & 57\%\ci{38}{74} & 0.42 & 0.16 & 0.55 \\
 Motion descriptor + annotation + VLM & \best{58\%}\ci{38}{79} & \best{0.61} & \best{50\%} & \best{29\%} & \best{96\%} & 0.62 & 50\% & 50\%\ci{30}{71} & 0.42 & 0.00 & 0.48 \\
-Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM & 40\%\ci{29}{64} & 0.40 & 0\% & \best{29\%} & 93\% & 0.54 & 53\% & 49\%\ci{30}{71} & 0.36 & $-$0.02 & 0.59 \\
 \midrule
 \multicolumn{12}{l}{\emph{Added to annotation + face}} \\
 EmotionCLIP + annotation + face & 34\%\ci{26}{53} & 0.35 & 0\% & 14\% & 89\% & 0.59 & 50\% & 49\%\ci{28}{71} & 0.39 & $-$0.03 & 0.54 \\
 VST + annotation + face & 36\%\ci{28}{51} & 0.36 & 0\% & 14\% & 93\% & 0.59 & 66\% & 60\%\ci{43}{75} & 0.43 & 0.22 & 0.57 \\
 HOG-HOF + annotation + face & 46\%\ci{26}{68} & 0.48 & 25\% & \best{29\%} & 85\% & 0.59 & 58\% & 55\%\ci{35}{73} & 0.43 & 0.10 & 0.54 \\
 Motion descriptor + annotation + face & 56\%\ci{35}{77} & 0.58 & \best{50\%} & \best{29\%} & 89\% & 0.61 & 45\% & 44\%\ci{24}{68} & 0.36 & $-$0.11 & 0.47 \\
-Multi-level (Swin stage maps + hand-crafted maps) + annotation + face & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+Multi-level (Swin stage maps + hand-crafted maps) + annotation + face & 35\%\ci{18}{62} & 0.35 & 25\% & 14\% & 67\% & 0.56 & 50\% & 47\%\ci{27}{70} & 0.34 & $-$0.06 & 0.49 \\
 \midrule
 \multicolumn{12}{l}{\emph{All streams}} \\
-All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
-All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face, stream dropout 0.3 & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face & 36\%\ci{28}{51} & 0.35 & 0\% & 14\% & 93\% & 0.58 & 53\% & 49\%\ci{30}{71} & 0.36 & $-$0.02 & 0.57 \\
 \bottomrule
 \end{tabular}%
 }
@@ -256,7 +254,6 @@ Multi-level (Swin stage maps + hand-crafted maps) + annotation + face & -- & -- 
 \midrule
 \multicolumn{13}{l}{\emph{All streams}} \\
 All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
-All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face, stream dropout 0.3 & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
 \bottomrule
 \end{tabular}%
 }

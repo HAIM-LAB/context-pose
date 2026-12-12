@@ -80,7 +80,6 @@ STREAM_ROWS = {
     **{f"{k}_AV": f"{WITH_AV} {v}" for k, v in NEW.items()},
     **{f"{k}_AF": f"{WITH_AF} {v}" for k, v in NEW.items()},
     "ALL_ML": EVERY,
-    "ALL_ML_sdrop": f"{EVERY} --stream-dropout 0.3",
 }
 
 

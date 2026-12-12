@@ -78,7 +78,7 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_avf_
 
 ## EmotionCLIP, video, motion and multi-level streams
 
-Inputs, all on a square crop of 4.5 shoulder widths around the child, placed from the EQFormer face track (full frame where the track follows another person throughout): EmotionCLIP = frozen EmotionCLIP ViT-B/32 frame embeddings with a subject mask over the child (subject input); VST = frozen Kinetics-400 Video Swin Transformer (Swin3D-B), last stage averaged over a 1 s window of 16 frames at 15 fps; HOG-HOF = histograms of oriented gradients of the window's middle frame and of Farneback optical flow over the window with the crop's median flow (camera motion) removed, on a 4 x 4 grid; Motion descriptor = Farneback dense optical flow over a 2 s window (32 frames at 15 fps) of the grey 96 px crop, with each frame pair's median flow (camera motion and whole-body drift) removed, summarised as per-cell motion energy, a time-exposure image, the energy time course and its spectral band shares and dominant frequency, flow direction, curl and divergence, and the removed camera motion; Multi-level = the four Swin3D-B stage maps with spatially aligned hand-crafted maps (HOG, HOF, frame difference, fixed Sobel / Laplacian / Gabor filters, dense SIFT), fused by per-stage adapters. Rows with multi-level maps average 3 seeds (30 models on the test set), as they train slowly on the shared GPU; all others 5.
+Inputs, all on a square crop of 4.5 shoulder widths around the child, placed from the EQFormer face track (full frame where the track follows another person throughout): EmotionCLIP = frozen EmotionCLIP ViT-B/32 frame embeddings with a subject mask over the child (subject input); VST = frozen Kinetics-400 Video Swin Transformer (Swin3D-B), last stage averaged over a 1 s window of 16 frames at 15 fps; HOG-HOF = histograms of oriented gradients of the window's middle frame and of Farneback optical flow over the window with the crop's median flow (camera motion) removed, on a 4 x 4 grid; Motion descriptor = Farneback dense optical flow over a 2 s window (32 frames at 15 fps) of the grey 96 px crop, with each frame pair's median flow (camera motion and whole-body drift) removed, summarised as per-cell motion energy, a time-exposure image, the energy time course and its spectral band shares and dominant frequency, flow direction, curl and divergence, and the removed camera motion; Multi-level = the four Swin3D-B stage maps with spatially aligned hand-crafted maps (HOG, HOF, frame difference, fixed Sobel / Laplacian / Gabor filters, dense SIFT), fused by per-stage adapters. Rows with multi-level maps train slowly on the shared GPU, so they have fewer seeds (multi-level alone 2, the others 1; all other rows 5) and no regression models.
 
 
 ### Classes, 10-fold cross-validation
@@ -86,26 +86,25 @@ Inputs, all on a square crop of 4.5 shoulder widths around the child, placed fro
 | Group | Streams | V Bal. acc. | V Macro-F1 | V Rec. neg. | V Rec. neu. | V Rec. pos. | V AUC | A Acc. | A Bal. acc. | A F1 | A MCC | A AUC |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | References | Majority class | 33% | 0.30 | 0% | 0% | 100% | 0.50 | 73% | 50% | 0.00 | 0.00 | 0.50 |
-| First-stage references | Annotation + VLM | **49%** [35, 68] | **0.47** | **25%** | **38%** | 83% | **0.68** | 78% | **74%** [64, 83] | 0.61 | 0.46 | 0.75 |
-|  | Annotation + face | 42% [30, 58] | 0.40 | **25%** | 23% | 77% | 0.61 | 78% | **74%** [66, 82] | **0.62** | **0.47** | 0.76 |
+| First-stage references | Annotation + VLM | **49%** [35, 68] | **0.47** | **25%** | **38%** | 83% | **0.68** | 78% | 74% [64, 83] | 0.61 | 0.46 | 0.75 |
+|  | Annotation + face | 42% [30, 58] | 0.40 | **25%** | 23% | 77% | 0.61 | 78% | 74% [66, 82] | 0.62 | 0.47 | 0.76 |
 |  | Annotation + VLM + face | 45% [31, 62] | 0.43 | 17% | **38%** | 80% | 0.62 | 75% | 73% [63, 83] | 0.60 | 0.43 | 0.76 |
 | Alone | EmotionCLIP | 37% [28, 48] | 0.38 | 0% | 23% | 87% | 0.64 | 76% | 67% [54, 79] | 0.52 | 0.36 | 0.69 |
 |  | VST | 42% [32, 57] | 0.45 | 17% | 15% | 95% | **0.68** | 71% | 59% [49, 69] | 0.37 | 0.20 | 0.67 |
 |  | HOG-HOF | 34% [26, 46] | 0.35 | 0% | 23% | 80% | 0.57 | 62% | 55% [43, 65] | 0.36 | 0.09 | 0.59 |
 |  | Motion descriptor | 27% [14, 40] | 0.25 | **25%** | 8% | 49% | 0.47 | 55% | 52% [41, 62] | 0.35 | 0.03 | 0.53 |
-|  | Multi-level (Swin stage maps + hand-crafted maps) | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | Multi-level (Swin stage maps + hand-crafted maps) | 39% [27, 52] | 0.38 | 8% | 31% | 78% | 0.56 | 72% | 63% [51, 74] | 0.45 | 0.27 | 0.64 |
 | Added to annotation + VLM | EmotionCLIP + annotation + VLM | 40% [30, 55] | 0.40 | 17% | 15% | 87% | 0.63 | 75% | 68% [57, 78] | 0.53 | 0.36 | 0.73 |
-|  | VST + annotation + VLM | 45% [34, 60] | **0.47** | 17% | 23% | **96%** | 0.64 | 78% | 73% [61, 83] | 0.60 | 0.45 | **0.77** |
+|  | VST + annotation + VLM | 45% [34, 60] | **0.47** | 17% | 23% | **96%** | 0.64 | 78% | 73% [61, 83] | 0.60 | 0.45 | 0.77 |
 |  | HOG-HOF + annotation + VLM | 41% [31, 57] | 0.42 | 17% | 23% | 84% | 0.61 | 74% | 68% [58, 77] | 0.53 | 0.35 | 0.75 |
 |  | Motion descriptor + annotation + VLM | 40% [30, 56] | 0.39 | **25%** | 15% | 81% | 0.59 | 71% | 69% [58, 78] | 0.54 | 0.34 | 0.75 |
-|  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| Added to annotation + face | EmotionCLIP + annotation + face | 41% [31, 54] | 0.42 | 17% | 23% | 83% | 0.58 | 75% | 73% [62, 82] | 0.60 | 0.43 | **0.77** |
-|  | VST + annotation + face | 46% [33, 62] | 0.46 | 17% | 31% | 90% | 0.63 | 75% | **74%** [62, 83] | 0.60 | 0.44 | **0.77** |
-|  | HOG-HOF + annotation + face | 38% [28, 51] | 0.37 | 17% | 15% | 81% | 0.60 | 76% | 71% [60, 82] | 0.58 | 0.42 | **0.77** |
-|  | Motion descriptor + annotation + face | 34% [25, 48] | 0.34 | 17% | 15% | 71% | 0.57 | 74% | 73% [62, 82] | 0.59 | 0.42 | **0.77** |
-|  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + face | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| All streams | All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face, stream dropout 0.3 | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM | 41% [28, 58] | 0.39 | **25%** | 23% | 74% | 0.59 | 78% | 76% [64, 85] | 0.64 | 0.49 | 0.77 |
+| Added to annotation + face | EmotionCLIP + annotation + face | 41% [31, 54] | 0.42 | 17% | 23% | 83% | 0.58 | 75% | 73% [62, 82] | 0.60 | 0.43 | 0.77 |
+|  | VST + annotation + face | 46% [33, 62] | 0.46 | 17% | 31% | 90% | 0.63 | 75% | 74% [62, 83] | 0.60 | 0.44 | 0.77 |
+|  | HOG-HOF + annotation + face | 38% [28, 51] | 0.37 | 17% | 15% | 81% | 0.60 | 76% | 71% [60, 82] | 0.58 | 0.42 | 0.77 |
+|  | Motion descriptor + annotation + face | 34% [25, 48] | 0.34 | 17% | 15% | 71% | 0.57 | 74% | 73% [62, 82] | 0.59 | 0.42 | 0.77 |
+|  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + face | 39% [28, 54] | 0.37 | 17% | 31% | 71% | 0.57 | 78% | **77%** [67, 86] | **0.65** | **0.50** | **0.79** |
+| All streams | All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face | 41% [32, 53] | 0.40 | 17% | 23% | 83% | 0.64 | 78% | 76% [64, 85] | 0.64 | 0.49 | 0.78 |
 
 
 Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_streams_confusion_cv.png`
@@ -119,14 +118,18 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_stre
 | VST | 2 / 0 / 10 | 1 / 2 / 10 | 3 / 3 / 121 | 13 / 28 | 16 / 95 |
 | HOG-HOF | 0 / 0 / 12 | 2 / 3 / 8 | 17 / 9 / 101 | 16 / 25 | 33 / 78 |
 | Motion descriptor | 3 / 2 / 7 | 2 / 1 / 10 | 37 / 28 / 62 | 18 / 23 | 45 / 66 |
+| Multi-level (Swin stage maps + hand-crafted maps) | 1 / 3 / 8 | 3 / 4 / 6 | 17 / 11 / 99 | 17 / 24 | 18 / 93 |
 | EmotionCLIP + annotation + VLM | 2 / 1 / 9 | 6 / 2 / 5 | 12 / 4 / 111 | 21 / 20 | 18 / 93 |
 | VST + annotation + VLM | 2 / 1 / 9 | 4 / 3 / 6 | 2 / 3 / 122 | 26 / 15 | 19 / 92 |
 | HOG-HOF + annotation + VLM | 2 / 2 / 8 | 4 / 3 / 6 | 16 / 4 / 107 | 22 / 19 | 20 / 91 |
 | Motion descriptor + annotation + VLM | 3 / 1 / 8 | 5 / 2 / 6 | 11 / 13 / 103 | 26 / 15 | 29 / 82 |
+| Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM | 3 / 1 / 8 | 4 / 3 / 6 | 22 / 11 / 94 | 29 / 12 | 21 / 90 |
 | EmotionCLIP + annotation + face | 2 / 1 / 9 | 6 / 3 / 4 | 17 / 4 / 106 | 28 / 13 | 25 / 86 |
 | VST + annotation + face | 2 / 1 / 9 | 4 / 4 / 5 | 7 / 6 / 114 | 29 / 12 | 26 / 85 |
 | HOG-HOF + annotation + face | 2 / 2 / 8 | 4 / 2 / 7 | 17 / 7 / 103 | 25 / 16 | 20 / 91 |
 | Motion descriptor + annotation + face | 2 / 1 / 9 | 6 / 2 / 5 | 25 / 12 / 90 | 29 / 12 | 28 / 83 |
+| Multi-level (Swin stage maps + hand-crafted maps) + annotation + face | 2 / 3 / 7 | 4 / 4 / 5 | 22 / 15 / 90 | 31 / 10 | 24 / 87 |
+| All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face | 2 / 1 / 9 | 6 / 3 / 4 | 11 / 10 / 106 | 29 / 12 | 21 / 90 |
 
 
 ### Classes, held-out test set
@@ -137,23 +140,22 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_stre
 | First-stage references | Annotation + VLM | 43% [28, 62] | 0.44 | 25% | 14% | 89% | **0.73** | 63% | 59% [38, 77] | 0.46 | 0.19 | 0.55 |
 |  | Annotation + face | 51% [30, 71] | 0.48 | **50%** | 14% | 89% | 0.65 | 47% | 48% [27, 71] | 0.41 | -0.04 | 0.49 |
 |  | Annotation + VLM + face | 45% [31, 65] | 0.47 | 25% | 14% | **96%** | **0.73** | 45% | 46% [25, 69] | 0.40 | -0.08 | 0.49 |
-| Alone | EmotionCLIP | 35% [18, 63] | 0.36 | 25% | 14% | 67% | 0.58 | 58% | 59% [40, 80] | 0.53 | 0.18 | **0.66** |
-|  | VST | 29% [18, 49] | 0.29 | 0% | 14% | 74% | 0.51 | 71% | **67%** [49, 81] | **0.56** | **0.35** | 0.64 |
+| Alone | EmotionCLIP | 35% [18, 63] | 0.36 | 25% | 14% | 67% | 0.58 | 58% | 59% [40, 80] | 0.53 | 0.18 | 0.66 |
+|  | VST | 29% [18, 49] | 0.29 | 0% | 14% | 74% | 0.51 | 71% | 67% [49, 81] | 0.56 | 0.35 | 0.64 |
 |  | HOG-HOF | 23% [18, 30] | 0.23 | 0% | 0% | 70% | 0.40 | 61% | 54% [36, 71] | 0.35 | 0.09 | 0.60 |
 |  | Motion descriptor | 29% [14, 51] | 0.28 | 25% | 0% | 63% | 0.56 | 55% | 48% [30, 65] | 0.26 | -0.04 | 0.47 |
-|  | Multi-level (Swin stage maps + hand-crafted maps) | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | Multi-level (Swin stage maps + hand-crafted maps) | 32% [19, 56] | 0.31 | 0% | **29%** | 67% | 0.52 | 71% | **68%** [48, 84] | **0.59** | **0.37** | **0.67** |
 | Added to annotation + VLM | EmotionCLIP + annotation + VLM | 36% [28, 53] | 0.35 | 0% | 14% | 93% | 0.59 | 58% | 55% [34, 78] | 0.43 | 0.10 | 0.60 |
 |  | VST + annotation + VLM | 36% [28, 51] | 0.35 | 0% | 14% | 93% | 0.57 | 66% | 58% [43, 74] | 0.38 | 0.20 | 0.56 |
 |  | HOG-HOF + annotation + VLM | 47% [28, 70] | 0.49 | 25% | **29%** | 89% | 0.60 | 63% | 57% [38, 74] | 0.42 | 0.16 | 0.55 |
 |  | Motion descriptor + annotation + VLM | **58%** [38, 79] | **0.61** | **50%** | **29%** | **96%** | 0.62 | 50% | 50% [30, 71] | 0.42 | 0.00 | 0.48 |
-|  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM | 40% [29, 64] | 0.40 | 0% | **29%** | 93% | 0.54 | 53% | 49% [30, 71] | 0.36 | -0.02 | 0.59 |
 | Added to annotation + face | EmotionCLIP + annotation + face | 34% [26, 53] | 0.35 | 0% | 14% | 89% | 0.59 | 50% | 49% [28, 71] | 0.39 | -0.03 | 0.54 |
 |  | VST + annotation + face | 36% [28, 51] | 0.36 | 0% | 14% | 93% | 0.59 | 66% | 60% [43, 75] | 0.43 | 0.22 | 0.57 |
 |  | HOG-HOF + annotation + face | 46% [26, 68] | 0.48 | 25% | **29%** | 85% | 0.59 | 58% | 55% [35, 73] | 0.43 | 0.10 | 0.54 |
 |  | Motion descriptor + annotation + face | 56% [35, 77] | 0.58 | **50%** | **29%** | 89% | 0.61 | 45% | 44% [24, 68] | 0.36 | -0.11 | 0.47 |
-|  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + face | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-| All streams | All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face, stream dropout 0.3 | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+|  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + face | 35% [18, 62] | 0.35 | 25% | 14% | 67% | 0.56 | 50% | 47% [27, 70] | 0.34 | -0.06 | 0.49 |
+| All streams | All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face | 36% [28, 51] | 0.35 | 0% | 14% | 93% | 0.58 | 53% | 49% [30, 71] | 0.36 | -0.02 | 0.57 |
 
 
 Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_streams_confusion_test.png`
@@ -167,14 +169,18 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_stre
 | VST | 0 / 0 / 4 | 1 / 1 / 5 | 1 / 6 / 20 | 7 / 7 | 4 / 20 |
 | HOG-HOF | 0 / 1 / 3 | 0 / 0 / 7 | 5 / 3 / 19 | 4 / 10 | 5 / 19 |
 | Motion descriptor | 1 / 1 / 2 | 2 / 0 / 5 | 4 / 6 / 17 | 3 / 11 | 6 / 18 |
+| Multi-level (Swin stage maps + hand-crafted maps) | 0 / 1 / 3 | 2 / 2 / 3 | 0 / 9 / 18 | 8 / 6 | 5 / 19 |
 | EmotionCLIP + annotation + VLM | 0 / 2 / 2 | 1 / 1 / 5 | 2 / 0 / 25 | 6 / 8 | 8 / 16 |
 | VST + annotation + VLM | 0 / 2 / 2 | 3 / 1 / 3 | 1 / 1 / 25 | 4 / 10 | 3 / 21 |
 | HOG-HOF + annotation + VLM | 1 / 1 / 2 | 0 / 2 / 5 | 2 / 1 / 24 | 5 / 9 | 5 / 19 |
 | Motion descriptor + annotation + VLM | 2 / 1 / 1 | 1 / 2 / 4 | 0 / 1 / 26 | 7 / 7 | 12 / 12 |
+| Multi-level (Swin stage maps + hand-crafted maps) + annotation + VLM | 0 / 2 / 2 | 2 / 2 / 3 | 1 / 1 / 25 | 5 / 9 | 9 / 15 |
 | EmotionCLIP + annotation + face | 0 / 2 / 2 | 2 / 1 / 4 | 3 / 0 / 24 | 6 / 8 | 11 / 13 |
 | VST + annotation + face | 0 / 2 / 2 | 3 / 1 / 3 | 2 / 0 / 25 | 5 / 9 | 4 / 20 |
 | HOG-HOF + annotation + face | 1 / 1 / 2 | 0 / 2 / 5 | 2 / 2 / 23 | 6 / 8 | 8 / 16 |
 | Motion descriptor + annotation + face | 2 / 1 / 1 | 0 / 2 / 5 | 1 / 2 / 24 | 6 / 8 | 13 / 11 |
+| Multi-level (Swin stage maps + hand-crafted maps) + annotation + face | 1 / 1 / 2 | 3 / 1 / 3 | 2 / 7 / 18 | 5 / 9 | 10 / 14 |
+| All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face | 0 / 2 / 2 | 3 / 1 / 3 | 1 / 1 / 25 | 5 / 9 | 9 / 15 |
 
 
 ### Regression, cv and test set
@@ -201,4 +207,3 @@ Confusion matrices (rows true, columns predicted): `reports/figures/tenfold_stre
 |  | Motion descriptor + annotation + face | 0.38 | 0.31 | 0.425 | 0.36 | 0.38 | 0.587 | 0.13 | 0.32 | 0.470 | -0.16 | -0.06 | 0.755 |
 |  | Multi-level (Swin stage maps + hand-crafted maps) + annotation + face | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
 | All streams | All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
-|  | All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face, stream dropout 0.3 | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
