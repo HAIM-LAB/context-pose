@@ -79,3 +79,17 @@ def test_confusion_counts_rows_true_columns_predicted():
     m = confusion(probs, target)
     assert m["valence"].tolist() == [[1, 0, 0], [0, 0, 1], [0, 0, 2]]
     assert m["arousal"].tolist() == [[1, 1], [1, 1]]
+
+
+def test_stream_arrays_append_the_face_seen_flag(tmp_path):
+    steps, rng = tenfold.STEPS, np.random.default_rng(0)
+    tracked = rng.random((3, steps)) > 0.5
+    dims = {"vst": 1024, "hoghof": 274, "motion": 53, "vst_motion": 1024}
+    cache = {k: rng.random((3, steps, d)).astype(np.float16) for k, d in dims.items()}
+    cache["eclip_frame"] = rng.random((3, steps, 512)).astype(np.float16)
+    np.savez(tmp_path / "f.npz", tracked=tracked, eclip_video=np.zeros((3, 512)), **cache)  # fmt: skip
+    out = tenfold.stream_arrays(tmp_path / "f.npz")
+    assert out["event_vst"].shape == (steps, 1025) and out["post_eclip"].shape == (steps, 513)  # fmt: skip
+    assert out["pre_motion"].dtype == np.float32
+    assert np.array_equal(out["event_hoghof"][:, -1], tracked[1].astype(np.float32))
+    assert np.allclose(out["post_vst_motion"][:, :-1], cache["vst_motion"][2])

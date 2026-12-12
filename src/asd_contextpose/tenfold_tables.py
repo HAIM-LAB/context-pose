@@ -22,6 +22,7 @@ the Markdown file.
 import argparse
 import json
 import sys
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -33,7 +34,7 @@ from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
 from asd_contextpose import new_clips_tables as nct  # noqa: E402
 from asd_contextpose.new_clips import arousal_class, valence_class  # noqa: E402
-from asd_contextpose.tenfold_runs import OUTPUT, ROWS  # noqa: E402
+from asd_contextpose.tenfold_runs import OUTPUT, ROWS, STREAM_ROWS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 POOL = ROOT / "data" / "tenfold" / "pool.csv"
@@ -44,6 +45,53 @@ AROUSAL = ("high", "low")
 # Sequential blue ramp (steps 100-700), light = small share of the true class.
 RAMP = ("#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b")
 INK, MUTED = "#1f1f1e", "#6b6a66"
+NEW_NAMES = {
+    "E": "EmotionCLIP",
+    "S": "VST",
+    "H": "HOG-HOF",
+    "M": "Motion descriptor",
+    "ML": "Multi-level (Swin stage maps + hand-crafted maps)",
+}
+STREAM_GROUPS = {
+    "": "Alone",
+    "AV": "Added to annotation + VLM",
+    "AF": "Added to annotation + face",
+}
+# How each new input is computed; printed with the section's first table.
+STREAM_NOTE = (
+    "Inputs, all on a square crop of 4.5 shoulder widths around the child, placed "
+    "from the EQFormer face track (full frame where the track follows another "
+    "person throughout): EmotionCLIP = frozen EmotionCLIP ViT-B/32 frame "
+    "embeddings with a subject mask over the child (subject input); VST = frozen "
+    "Kinetics-400 Video Swin Transformer (Swin3D-B), last stage averaged over a "
+    "1 s window of 16 frames at 15 fps; HOG-HOF = histograms of oriented "
+    "gradients of the window's middle frame and of Farneback optical flow over "
+    "the window with the crop's median flow (camera motion) removed, on a 4 x 4 "
+    "grid; Motion descriptor = Farneback dense optical flow over a 2 s window "
+    "(32 frames at 15 fps) of the grey 96 px crop, with each frame pair's median "
+    "flow (camera motion and whole-body drift) removed, summarised as per-cell "
+    "motion energy, a time-exposure image, the energy time course and its "
+    "spectral band shares and dominant frequency, flow direction, curl and "
+    "divergence, and the removed camera motion; Multi-level = the four Swin3D-B "
+    "stage maps with spatially aligned hand-crafted maps (HOG, HOF, frame "
+    "difference, fixed Sobel / Laplacian / Gabor filters, dense SIFT), fused by "
+    "per-stage adapters. Rows with multi-level maps average 3 seeds (30 models "
+    "on the test set), as they train slowly on the shared GPU; all others 5."
+)
+
+
+# The EQFormer face track follows another person in these clips (checked
+# visually); their face features are used as provided.
+LIMITATION = (
+    "The EQFormer face features are used as provided. In some clips the face "
+    "track follows another person: an adult throughout in "
+    "31_v_HeadBanging_06_seg1 and v_Spinning_03 (test), whose child crops are "
+    "therefore the full frame; switching between people in v_Head_banging_41, "
+    "175_v_Spinning_62 (test), 21_v_ArmFlapping_21_seg1 and "
+    "126_v_HeadBanging_39_seg2; the back of the child's head in the "
+    "100_v_ArmFlapping_50 segments; and 116_v_HeadBanging_31_0_seg1 cuts "
+    "between two scenes."
+)
 
 
 def label(streams: str) -> str:
@@ -51,10 +99,30 @@ def label(streams: str) -> str:
     return text[0].upper() + text[1:] + (" only" if len(streams) == 1 else "")
 
 
-def sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]:
-    """(key, title, [(group, label, run folder)]) per section."""
+def stream_label(name: str) -> tuple[str, str]:
+    """(group, label) of a STREAM_ROWS name."""
+    if name.startswith("ALL"):
+        text = "All: EmotionCLIP + VST + HOG-HOF + motion + multi-level + annotation + VLM + face"  # fmt: skip
+        return "All streams", text + (", stream dropout 0.3" if "sdrop" in name else "")  # fmt: skip
+    new, _, context = name.partition("_")
+    added = {"AV": " + annotation + VLM", "AF": " + annotation + face"}.get(context, "")
+    return STREAM_GROUPS[context], NEW_NAMES[new] + added
+
+
+def sections() -> list[tuple[str, str, list[tuple[str, str, str]], str]]:
+    """(key, title, [(group, label, run folder)], caption note) per section."""
     eavf = [(SIZES[len(k) - 1], label(k), k) for k in ROWS]
-    return [("avf", "Annotation, VLM and face streams", eavf)]
+    streams = [("First-stage references", label(k), k) for k in ("AV", "AF", "AVF")]
+    streams += [(*stream_label(k), f"streams/{k}") for k in STREAM_ROWS]
+    return [
+        ("avf", "Annotation, VLM and face streams", eavf, ""),
+        (
+            "streams",
+            "EmotionCLIP, video, motion and multi-level streams",
+            streams,
+            STREAM_NOTE,
+        ),  # fmt: skip
+    ]
 
 
 def calls(run: str, split: str) -> tuple[np.ndarray, np.ndarray] | None:
@@ -99,12 +167,13 @@ def draw(ax, counts: np.ndarray, classes: tuple[str, ...], title: str) -> None:
 def confusion_figure(rows, matrices: dict, split: str, path: Path) -> None:
     shown = [(name, run) for _, name, run in rows if run in matrices]
     fig, axes = plt.subplots(
-        len(shown), 2, figsize=(5.2, 2.3 * len(shown)), squeeze=False,
+        len(shown), 2, figsize=(5.2, 2.6 * len(shown)), squeeze=False,
         gridspec_kw={"width_ratios": [3, 2]},
     )  # fmt: skip
     for (name, run), (left, right) in zip(shown, axes):
-        draw(left, matrices[run]["valence"], VALENCE, f"{name}: valence")
-        draw(right, matrices[run]["arousal"], AROUSAL, f"{name}: arousal")
+        # Long row names wrap so neighbouring panel titles do not collide.
+        draw(left, matrices[run]["valence"], VALENCE, textwrap.fill(f"{name}: valence", 40))  # fmt: skip
+        draw(right, matrices[run]["arousal"], AROUSAL, textwrap.fill(f"{name}: arousal", 26))  # fmt: skip
     where = "10-fold cross-validation (152 clips)" if split == "cv" else "held-out test set (38 clips)"  # fmt: skip
     fig.suptitle(f"Confusion matrices, {where}", fontsize=9, color=INK)
     fig.tight_layout(rect=(0, 0, 1, 1 - 0.25 / len(shown)))  # room for the title
@@ -161,6 +230,8 @@ def document(body: str, counts: dict) -> str:
         r"weights each class by its inverse training frequency. Bold: best model value in the column "
         r"(never plain accuracy); brackets: 95\% participant-bootstrap interval.",
         "",
+        r"\paragraph{Known limitation.} " + LIMITATION.replace("_", r"\_"),
+        "",
         body,
         r"\end{document}",
         "",
@@ -178,7 +249,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     all_sections = sections()
-    runs = sorted({run for _, _, rows in all_sections for *_, run in rows})
+    runs = sorted({run for _, _, rows, _ in all_sections for *_, run in rows})
     results = {run: nct.evaluate(run, OUTPUT) for run in runs}
     finished = [r for r in runs if {"cls_cv", "reg_cv"} <= results[r].keys()]
     if not finished:
@@ -198,6 +269,7 @@ def main(argv: list[str] | None = None) -> None:
         "V = valence (negative / neutral / positive), A = arousal (high >= 0 / low). "
         "Bold: best model value in the column (never plain accuracy); brackets: 95% "
         "participant-bootstrap interval. See `reports/tenfold_results.tex` for the protocol.\n",
+        f"**Known limitation.** {LIMITATION}\n",
     ]
     tables = (
         ("cls_cv", nct.CLASS_COLUMNS, "classes, 10-fold cross-validation"),
@@ -205,16 +277,19 @@ def main(argv: list[str] | None = None) -> None:
         ("regression", nct.REGRESSION_COLUMNS, "regression, CV and test set"),
     )
     args.figures.mkdir(parents=True, exist_ok=True)
-    for key, title, rows in all_sections:
+    for key, title, rows, note in all_sections:
         latex.append(rf"\clearpage\section*{{{title}}}")
-        markdown.append(f"\n## {title}\n")
+        markdown.append(f"\n## {title}\n" + (f"\n{note}\n" if note else ""))
         for split, columns, name in tables:
             n = counts["cv" if split == "cls_cv" else "test"]["n"]
             clips = f" ({n} clips)" if split != "regression" else ""
+            caption = f"{title}: {name}{clips}."
+            if note and split == "cls_cv":  # the section's first table
+                caption += " " + note
             latex.append(
                 nct.latex_table(
                     rows, results, refs, split, columns,
-                    f"tab:tenfold_{key}_{split}", f"{title}: {name}{clips}.",
+                    f"tab:tenfold_{key}_{split}", caption,
                 )
             )  # fmt: skip
             markdown += [

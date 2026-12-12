@@ -503,6 +503,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument(
+        "--gpu-memory-gb",
+        type=float,
+        help="cap this process's GPU memory (a shared GPU)",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     if min(args.epochs, args.batch_size, args.patience) < 1:
@@ -516,6 +521,9 @@ def main(argv: list[str] | None = None) -> None:
     torch.manual_seed(args.seed)
     torch.use_deterministic_algorithms(True)
     device = torch.device(args.device)
+    if args.gpu_memory_gb and device.type == "cuda":
+        total = torch.cuda.get_device_properties(device).total_memory
+        torch.cuda.set_per_process_memory_fraction(args.gpu_memory_gb * 2**30 / total)
 
     if args.evaluate:
         if not args.test_manifest or args.train_manifest or args.val_manifest:

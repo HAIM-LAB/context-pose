@@ -16,3 +16,6 @@ data/
 dataset/
 
 .DS_Store
+
+# Cloned third-party model code (EmotionCLIP)
+third_party/

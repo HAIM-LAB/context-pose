@@ -39,9 +39,14 @@ DETECTOR_PATH = Path.home() / ".cache/asd_contextpose/face_detection_yunet_2023m
 DETECT_SIDE, DETECT_SIZE = 2.0, 320  # detector crop: shoulder widths, pixels
 
 
-def step_frames(n_frames: int, fps: float, steps: int) -> np.ndarray:
-    """[3, steps] pose-frame index of each resampling step, as in `prepare`."""
-    flank = round(FLANK_S * fps)
+def step_frames(
+    n_frames: int, fps: float, steps: int, flank: int | None = None
+) -> np.ndarray:
+    """[3, steps] pose-frame index of each resampling step, as in `prepare`.
+
+    The flanks are FLANK_S seconds unless `flank` (frames) is given.
+    """
+    flank = round(FLANK_S * fps) if flank is None else flank
     bounds = ((0, flank), (flank, n_frames - flank), (n_frames - flank, n_frames))
     return np.stack(
         [

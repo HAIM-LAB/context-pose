@@ -23,7 +23,12 @@ Each video becomes one sample NPZ, in the layout `PoseDataset` reads:
   embedding over the frames of each step that have a face, then a 0/1 column
   that is 0 where none has (those steps are zeros);
 - `pre_pose`/`event_pose`/`post_pose`: zeros, as no pose stream is used;
-- `target` [2]: the labels.
+- `target` [2]: the labels;
+- with `--streams`, the features of `tenfold_features` as streams
+  (`<region>_vst`, `_hoghof`, `_motion`, `_vst_motion` [steps, D + 1]) and as
+  the EmotionCLIP subject input (`<region>_eclip` [steps, 513]), each with the
+  face-seen flag as the last column; the manifests then carry the absolute
+  path of the multi-level maps in a `multilevel` column.
 
 The regions are 5 s before, the event, and 5 s after; in clips too short to
 leave 1 s of event between the flanks each region is a third of the clip
@@ -72,6 +77,9 @@ PHRASES = {
 }
 NO_EVENT = "No specific environmental event is annotated during the main event clip."
 REGIONS = ("pre", "event", "post")
+FEATURES = ROOT / "data" / "tenfold" / "features"  # `tenfold_features`
+MULTILEVEL = ROOT / "data" / "tenfold" / "multilevel"
+STREAMS = ("vst", "hoghof", "motion", "vst_motion")
 
 
 def source_name(stem: str) -> tuple[str, str]:
@@ -166,6 +174,20 @@ def vlm_embedding(clip: str) -> np.ndarray:
     raise FileNotFoundError(f"no VLM embedding for {clip}")
 
 
+def stream_arrays(features: Path) -> dict[str, np.ndarray]:
+    """Per-region stream inputs [steps, D + 1] from a `tenfold_features` file."""
+    out = {}
+    with np.load(features) as cache:
+        flag = cache["tracked"].astype(np.float32)[..., None]
+        sources = {name: cache[name] for name in STREAMS}
+        sources["eclip"] = cache["eclip_frame"]
+    for name, values in sources.items():
+        for index, region in enumerate(REGIONS):
+            rows = np.concatenate([values[index].astype(np.float32), flag[index]], 1)
+            out[f"{region}_{name}"] = rows
+    return out
+
+
 def videos(root: Path = DATASET) -> list[Path]:
     """Every video of the dataset; an original copied into aug_10Fold is skipped."""
     out = sorted((root / "main_10Fold").glob("F*/*.mp4"))
@@ -177,7 +199,9 @@ def videos(root: Path = DATASET) -> list[Path]:
     return out + sorted((root / "test").glob("*.mp4"))
 
 
-def build(output: Path, root: Path = DATASET) -> dict[str, list[dict]]:
+def build(
+    output: Path, root: Path = DATASET, streams: bool = False
+) -> dict[str, list[dict]]:
     sheet = load_sheet()
     manifests: dict[str, list[dict]] = {"pool": [], "test": []}
     vlm: dict[str, np.ndarray] = {}
@@ -206,6 +230,11 @@ def build(output: Path, root: Path = DATASET) -> dict[str, list[dict]]:
             target=np.array([record[k] for k in LABELS], np.float32),
             **face_regions(features, frames, flank),
             **{f"{r}_pose": np.zeros(POSE_SHAPE, np.float32) for r in REGIONS},
+            **(
+                stream_arrays(FEATURES / relative.with_suffix(".npz"))
+                if streams
+                else {}
+            ),
         )
         # Rounded first, so the duration agrees with the written endpoints.
         event_start = round(flank / fps, 4)
@@ -229,9 +258,20 @@ def build(output: Path, root: Path = DATASET) -> dict[str, list[dict]]:
                 "post_end": f"{frames / fps:.4f}",
                 "event_text": event_text(record),
                 **{k: record[k] for k in LABELS},
+                **(
+                    {
+                        "multilevel": (
+                            MULTILEVEL / relative.with_suffix(".npz")
+                        ).as_posix()
+                    }
+                    if streams
+                    else {}
+                ),
             }
         )
     for name, rows in manifests.items():
+        if not rows:  # e.g. a partial build without test videos
+            continue
         with (output / f"{name}.csv").open("w", newline="") as handle:
             writer = csv.DictWriter(handle, list(rows[0]))
             writer.writeheader()
@@ -244,8 +284,11 @@ def main(argv: list[str] | None = None) -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--output", type=Path, default=ROOT / "data" / "tenfold")
+    parser.add_argument(
+        "--streams", action="store_true", help="add the `tenfold_features` streams"
+    )
     args = parser.parse_args(argv)
-    manifests = build(args.output)
+    manifests = build(args.output, streams=args.streams)
     for name, rows in manifests.items():
         versions = {}
         for row in rows:

@@ -108,7 +108,8 @@ def predict(
     model = build_model(config).to(device)
     model.load_state_dict(state["state_dict"])
     dataset = PoseDataset(manifest, config, split)
-    loader = DataLoader(training.WithOffset(dataset, state.get("residual")), 64)
+    # The training batch: multi-level inputs at 64 exceed a capped shared GPU.
+    loader = DataLoader(training.WithOffset(dataset, state.get("residual")), 16)
     out = training.predict(model, loader, device)
     return {
         **out,

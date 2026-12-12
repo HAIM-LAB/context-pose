@@ -272,7 +272,9 @@ def extract_clip(pose_npz: Path, video: Path, encoder: StageEncoder) -> dict:
         scale = float(data["scale_px"])
         fps, fps_in = float(data["fps"]), float(data["fps_in"])
         last = int(data["n_frames_in"]) - 1
-    frames = step_frames(len(root), fps, STEPS)[:, ::STRIDE]
+        # A track may fix the flank length (`tenfold_features`: short clips).
+        flank = int(data["flank"]) if "flank" in data.files else None
+    frames = step_frames(len(root), fps, STEPS, flank)[:, ::STRIDE]
     track = root_track(root)
     needs: dict[int, list[tuple]] = {}
     for window, (region, step) in enumerate(np.ndindex(frames.shape)):
