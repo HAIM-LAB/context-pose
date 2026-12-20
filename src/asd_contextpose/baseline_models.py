@@ -53,7 +53,9 @@ class RecurrentBaseline(nn.Module):
         self.text_projection = nn.Linear(config.text_dim, width)
         self.dropout = nn.Dropout(config.head_dropout)
         self.head = nn.Sequential(
-            nn.Linear(2 * width, width // 2), nn.GELU(), nn.Linear(width // 2, 2)
+            nn.Linear(2 * width, width // 2),
+            nn.GELU(),
+            nn.Linear(width // 2, config.outputs),
         )
 
     def forward(

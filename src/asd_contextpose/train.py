@@ -12,6 +12,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
+from . import multilevel as ml
 from . import votes as annotator_votes
 from .data import POSE_KEYS, PoseDataset, assert_disjoint, assert_group_separation
 from .model import (
@@ -26,6 +27,7 @@ from .model import (
     ModelConfig,
     build_model,
 )
+from .new_clips import arousal_class, valence_class
 from .votes import auc
 
 MIN_RATE = 0.02  # vote shares are clipped before taking log-odds
@@ -36,6 +38,22 @@ _FACE_PAIRS = [(i, 16 - i) for i in range(8)] + [
     (48, 54), (49, 53), (50, 52), (55, 59), (56, 58), (60, 64), (61, 63), (65, 67),
 ]  # fmt: skip
 FACE_MIRROR = {**dict(_FACE_PAIRS), **{b: a for a, b in _FACE_PAIRS}}
+
+
+def stream_arg(value: str) -> tuple[str, int]:
+    """`--stream NAME:DIM` as a (name, width) pair."""
+    name, _, dim = value.partition(":")
+    if not name or not dim.isdigit():
+        raise argparse.ArgumentTypeError("expected NAME:DIM, e.g. vst:1024")
+    return name, int(dim)
+
+
+def stages_arg(value: str) -> tuple[int, ...]:
+    """Comma-separated Swin stages, e.g. `1,2,3,4`."""
+    try:
+        return tuple(int(v) for v in value.split(",") if v)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected stages like 1,2,3,4") from None
 
 
 def group_medians(rows: list[dict], targets: np.ndarray, column: str) -> dict:
@@ -79,6 +97,69 @@ def group_logits(rows: list[dict], votes: np.ndarray, column: str) -> dict:
     }
 
 
+def group_class_logits(rows: list[dict], targets: np.ndarray, column: str) -> dict:
+    """`group_logits` for the `classes` objective, from the label scores.
+
+    Per value of the column: the log share of each valence class (counts + 1,
+    so no class is impossible), then the log-odds of high arousal.
+    """
+
+    def logits(values: np.ndarray) -> list[float]:
+        counts = np.bincount(valence_class(values[:, 0]), minlength=3) + 1.0
+        share = np.clip(arousal_class(values[:, 1]).mean(), MIN_RATE, 1 - MIN_RATE)
+        return [
+            *np.log(counts / counts.sum()).tolist(),
+            float(np.log(share / (1 - share))),
+        ]
+
+    groups = defaultdict(list)
+    for row, target in zip(rows, targets):
+        groups[row.get(column, "")].append(target)
+    return {
+        "column": column,
+        "default": logits(np.asarray(targets)),
+        "groups": {
+            key: logits(np.array(values))
+            for key, values in groups.items()
+            if len(values) >= 3
+        },
+    }
+
+
+def class_weights(targets: np.ndarray) -> dict[str, list[float]]:
+    """Balanced class weights n / (classes * n_class), from training labels.
+
+    A class missing from the training clips gets weight 0.
+    """
+
+    def balanced(labels: np.ndarray, classes: int) -> list[float]:
+        counts = np.bincount(labels, minlength=classes).astype(np.float64)
+        present = counts > 0
+        weights = np.zeros(classes)
+        weights[present] = len(labels) / (present.sum() * counts[present])
+        return weights.tolist()
+
+    return {
+        "valence": balanced(valence_class(targets[:, 0]), 3),
+        "arousal": balanced(arousal_class(targets[:, 1]), 2),
+    }
+
+
+def class_loss(pred: torch.Tensor, target: torch.Tensor, weights: dict) -> torch.Tensor:
+    """[B, 2] class-weighted valence and arousal cross-entropies."""
+    valence = torch.sign(target[:, 0]).long() + 1
+    high = (target[:, 1] >= 0).float()
+    weight_v = torch.tensor(weights["valence"], device=pred.device)
+    weight_a = torch.tensor(weights["arousal"], device=pred.device)
+    ce = torch.nn.functional.cross_entropy(
+        pred[:, :3], valence, weight=weight_v, reduction="none"
+    )
+    bce = torch.nn.functional.binary_cross_entropy_with_logits(
+        pred[:, 3], high, reduction="none"
+    )
+    return torch.stack([ce, bce * weight_a[high.long()]], 1)
+
+
 class WithOffset(Dataset):
     """Adds each sample's `offset`: the residual baseline the model predicts on top of."""
 
@@ -87,7 +168,7 @@ class WithOffset(Dataset):
         offsets = [
             residual["groups"].get(row.get(residual["column"], ""), residual["default"])
             if residual
-            else [0.0, 0.0]
+            else [0.0] * dataset.config.outputs
             for row in dataset.rows
         ]
         self.offsets = torch.tensor(offsets, dtype=torch.float32)
@@ -171,7 +252,7 @@ def regression_metrics(pred: np.ndarray, target: np.ndarray) -> dict:
 
 
 def vote_metrics(logits: np.ndarray, votes: np.ndarray) -> dict:
-    """Cross-entropy against vote shares; AUC for the annotators' majority class.
+    """Cross-entropy against vote shares or 0/1 labels; AUC for the class above 0.5.
 
     Ties (a vote share of exactly 0.5) have no majority and are left out of AUC.
     """
@@ -189,12 +270,55 @@ def vote_metrics(logits: np.ndarray, votes: np.ndarray) -> dict:
     return result
 
 
+def class_metrics(logits: np.ndarray, target: np.ndarray) -> dict:
+    """Balanced cross-entropies, accuracies and AUCs of `classes` outputs.
+
+    Each cross-entropy averages the mean loss of each class present, so a rare
+    class counts as much as a common one; so does the balanced accuracy (the
+    mean recall of the classes present). The calls are the most probable
+    valence class and high arousal when its probability exceeds 0.5. The
+    valence AUC is the mean one-vs-rest AUC (ranking by the class's
+    probability) over the classes present in both roles.
+    """
+    logits = logits.astype(np.float64)
+    valence, high = valence_class(target[:, 0]), arousal_class(target[:, 1])
+    log_p = logits[:, :3] - np.logaddexp.reduce(logits[:, :3], axis=1, keepdims=True)
+    ce = -log_p[np.arange(len(log_p)), valence]
+    z = logits[:, 3]
+    bce = np.logaddexp(0, z) - high * z
+    correct = {"valence": log_p.argmax(1) == valence, "arousal": (z > 0) == high}
+
+    def balanced(loss: np.ndarray, labels: np.ndarray) -> float:
+        return float(np.mean([loss[labels == k].mean() for k in np.unique(labels)]))
+
+    aucs = [auc(log_p[:, k], valence == k) for k in range(3)]
+    aucs = [value for value in aucs if value is not None]
+    result = {
+        "n": len(target),
+        "valence": {
+            "ce": balanced(ce, valence),
+            "accuracy": float(correct["valence"].mean()),
+            "balanced_accuracy": balanced(correct["valence"], valence),
+            "auc": float(np.mean(aucs)) if aucs else None,
+        },
+        "arousal": {
+            "bce": balanced(bce, high),
+            "accuracy": float(correct["arousal"].mean()),
+            "balanced_accuracy": balanced(correct["arousal"], high),
+            "auc": auc(z, high),
+        },
+    }
+    result["mean_loss"] = (result["valence"]["ce"] + result["arousal"]["bce"]) / 2
+    return result
+
+
 @torch.no_grad()
 def predict(model: ContextPose, loader: DataLoader, device: torch.device) -> dict:
     """Model output plus any residual offset, with labels and participants.
 
-    `pred` is on the label scale for regression and log-odds for `votes`;
-    `votes` (vote shares) is None unless the dataset provides them.
+    `pred` is on the label scale for regression and log-odds for `votes`,
+    `final` and `classes`; `votes` (vote shares) is None unless the dataset
+    provides them.
     """
     model.eval()
     predictions, targets, votes, participants = [], [], [], []
@@ -226,6 +350,10 @@ def score_predictions(out: dict, objective: str) -> dict:
     pred, ids = out["pred"], np.asarray(out["participants"])
     if objective == "votes":
         reference, metrics = out["votes"], vote_metrics
+    elif objective == "final":
+        reference, metrics = annotator_votes.final_classes(out["target"]), vote_metrics
+    elif objective == "classes":
+        reference, metrics = out["target"], class_metrics
     else:
         reference, metrics = out["target"], regression_metrics
     return {
@@ -242,7 +370,10 @@ def score_predictions(out: dict, objective: str) -> dict:
 def selection_score(validation: dict) -> float:
     """Early-stopping criterion: mean MAE (regression) or mean cross-entropy."""
     aggregate = validation["aggregate"]
-    return aggregate["mean_bce"] if "mean_bce" in aggregate else aggregate["mean_mae"]
+    for key in ("mean_loss", "mean_bce"):  # mean_loss: `classes`, balanced
+        if key in aggregate:
+            return aggregate[key]
+    return aggregate["mean_mae"]
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -282,7 +413,10 @@ def main(argv: list[str] | None = None) -> None:
         "--objective",
         choices=OBJECTIVES,
         default="regression",
-        help="votes: log-odds of positive valence / high arousal votes (cross-entropy)",
+        help="votes: log-odds of positive valence / high arousal votes; final: "
+        "log-odds that the final annotation is positive / high (cross-entropy); "
+        "classes: negative/neutral/positive valence and high (>= 0) arousal, "
+        "class-weighted (new_clips manifests)",
     )
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--dropout", type=float, default=0.1)
@@ -306,7 +440,23 @@ def main(argv: list[str] | None = None) -> None:
         "--subject",
         choices=SUBJECTS,
         default="pose",
-        help="per-step subject features: pose, EmotionCLIP (*_eclip NPZ keys) or both",
+        help="per-step subject features: pose, EmotionCLIP (*_eclip NPZ keys), both, "
+        "or none (only --stream inputs)",
+    )
+    parser.add_argument(
+        "--stream",
+        action="append",
+        default=[],
+        type=stream_arg,
+        metavar="NAME:DIM",
+        help="a further per-step stream (*_NAME NPZ keys of width DIM + 1, e.g. "
+        "vst:1024 or hoghof:274 from add_streams); repeatable",
+    )
+    parser.add_argument(
+        "--stream-dropout",
+        type=float,
+        default=0.0,
+        help="chance of hiding each --stream of a training sample",
     )
     parser.add_argument(
         "--eclip-dim",
@@ -328,9 +478,36 @@ def main(argv: list[str] | None = None) -> None:
         metavar="COLUMN",
         help="predict on top of the training median per value of this manifest column",
     )
+    parser.add_argument(
+        "--multilevel",
+        type=stages_arg,
+        default=(),
+        metavar="STAGES",
+        help="multi-level stream from these Swin stages, e.g. 1,2,3,4 (manifests "
+        "need a multilevel column; multilevel_features --link)",
+    )
+    parser.add_argument(
+        "--handcrafted",
+        type=lambda v: tuple(g for g in v.split(",") if g),
+        default=(),
+        metavar="GROUPS",
+        help=f"hand-crafted groups fused with the stages: {','.join(ml.GROUPS)}",
+    )
+    parser.add_argument(
+        "--handcrafted-stages",
+        type=stages_arg,
+        metavar="STAGES",
+        help="the stages that get the hand-crafted maps (default: all of them)",
+    )
+    parser.add_argument("--handcrafted-mode", choices=ml.MODES, default="map")
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument(
+        "--gpu-memory-gb",
+        type=float,
+        help="cap this process's GPU memory (a shared GPU)",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     if min(args.epochs, args.batch_size, args.patience) < 1:
@@ -344,6 +521,9 @@ def main(argv: list[str] | None = None) -> None:
     torch.manual_seed(args.seed)
     torch.use_deterministic_algorithms(True)
     device = torch.device(args.device)
+    if args.gpu_memory_gb and device.type == "cuda":
+        total = torch.cuda.get_device_properties(device).total_memory
+        torch.cuda.set_per_process_memory_fraction(args.gpu_memory_gb * 2**30 / total)
 
     if args.evaluate:
         if not args.test_manifest or args.train_manifest or args.val_manifest:
@@ -376,7 +556,7 @@ def main(argv: list[str] | None = None) -> None:
         report = score_predictions(ensemble, objectives.pop())
         if annotator_votes.has_votes(test.rows) and all(fits):
             report["classification"] = annotator_votes.ensemble_report(
-                test.rows, [o["pred"] for o in outputs], fits
+                test.rows, ensemble["target"], [o["pred"] for o in outputs], fits
             )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
@@ -413,6 +593,16 @@ def main(argv: list[str] | None = None) -> None:
         subject=args.subject,
         eclip_dim=args.eclip_dim,
         fusion=args.fusion,
+        streams=tuple(args.stream),
+        stream_dropout=args.stream_dropout,
+        multilevel=args.multilevel,
+        handcrafted=args.handcrafted,
+        handcrafted_stages=(
+            args.multilevel
+            if args.handcrafted_stages is None and args.handcrafted
+            else args.handcrafted_stages or ()
+        ),
+        handcrafted_mode=args.handcrafted_mode,
     )
     train = PoseDataset(args.train_manifest, config, "train")
     val = PoseDataset(args.val_manifest, config, "val")
@@ -424,11 +614,18 @@ def main(argv: list[str] | None = None) -> None:
         f"Eligible train={len(train)}, val={len(val)}; excluded needs_review="
         f"{train.excluded_review + val.excluded_review}"
     )
-    residual = None
+    residual, weights = None, None
+    if args.objective == "classes":
+        targets = np.stack([train[i]["target"].numpy() for i in range(len(train))])
+        weights = class_weights(targets)
     if args.residual_by:
         key = "votes" if args.objective == "votes" else "target"
         targets = np.stack([train[i][key].numpy() for i in range(len(train))])
-        group = group_logits if args.objective == "votes" else group_medians
+        if args.objective == "final":
+            targets = annotator_votes.final_classes(targets).astype(np.float64)
+        group = {"regression": group_medians, "classes": group_class_logits}.get(
+            args.objective, group_logits
+        )
         residual = group(train.rows, targets, args.residual_by)
     mirror = mirror_index(train.joint_order) if args.augment else None
     augmenter = torch.Generator().manual_seed(args.seed + 1)
@@ -439,7 +636,13 @@ def main(argv: list[str] | None = None) -> None:
         generator=torch.Generator().manual_seed(args.seed),
     )
     val_loader = DataLoader(WithOffset(val, residual), batch_size=args.batch_size)
+    # The training clips again, unshuffled and unaugmented, for the curves.
+    fit_loader = DataLoader(WithOffset(train, residual), batch_size=args.batch_size)
     model = build_model(config).to(device)
+    if config.handcrafted and config.handcrafted_mode == "vector":
+        model.multilevel.fit_pca(
+            (train[i]["inputs"] for i in range(len(train))), device
+        )
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay
     )
@@ -448,7 +651,7 @@ def main(argv: list[str] | None = None) -> None:
     history = []
     for epoch in range(1, args.epochs + 1):
         model.train()
-        total_loss = 0.0
+        total_loss, target_loss = 0.0, 0.0
         for batch in train_loader:
             optimizer.zero_grad(set_to_none=True)
             inputs = batch["inputs"]
@@ -456,30 +659,44 @@ def main(argv: list[str] | None = None) -> None:
                 inputs = augment(inputs, mirror, augmenter)
             pred = model(**{key: value.to(device) for key, value in inputs.items()})
             pred = pred + batch["offset"].to(device)
-            if args.objective == "votes":
+            if args.objective == "classes":
+                loss = class_loss(pred, batch["target"].to(device), weights)
+            elif args.objective != "regression":
+                labels = (
+                    batch["votes"]
+                    if args.objective == "votes"
+                    else (batch["target"] > 0).float()
+                )
                 loss = torch.nn.functional.binary_cross_entropy_with_logits(
-                    pred, batch["votes"].to(device), reduction="none"
+                    pred, labels.to(device), reduction="none"
                 )
             else:
                 error = pred - batch["target"].to(device)
                 loss = error.abs() if args.loss == "l1" else error.square()
-            loss = loss.mean(dim=0).sum()
+            per_target = loss.mean(dim=0)
+            loss = per_target.sum()
             if not torch.isfinite(loss):
                 raise ValueError("non-finite training loss")
             loss.backward()
             optimizer.step()
             total_loss += loss.item() * len(pred)
+            target_loss = target_loss + per_target.detach().cpu().numpy() * len(pred)
+        fit = evaluate(model, fit_loader, device)
         validation = evaluate(model, val_loader, device)
         score = selection_score(validation)
         history.append(
             {
                 "epoch": epoch,
                 "train_loss": total_loss / len(train),
+                # The objective per target (valence, arousal), as trained on.
+                "train_objective": (target_loss / len(train)).tolist(),
+                "train": {"aggregate": fit["aggregate"]},
                 "validation": validation,
             }
         )
         print(
-            f"epoch={epoch} train_loss={total_loss / len(train):.6f} val_score={score:.6f}"
+            f"epoch={epoch} train_loss={total_loss / len(train):.6f} "
+            f"train_score={selection_score(fit):.6f} val_score={score:.6f}"
         )
         if score < best:
             best, stale = score, 0
@@ -492,6 +709,7 @@ def main(argv: list[str] | None = None) -> None:
                     "validation": validation,
                     "joint_order": train.joint_order,
                     "residual": residual,
+                    "class_weights": weights,
                     "selection_groups": {"train": train.groups(), "val": val.groups()},
                 },
                 args.output,
@@ -514,6 +732,7 @@ def main(argv: list[str] | None = None) -> None:
         ]
         checkpoint["classification"] = annotator_votes.fit_calls(
             train.rows + val.rows,
+            np.concatenate([out["target"] for out in seen]),
             np.concatenate([out["pred"] for out in seen]),
             args.residual_by or "event_text",
         )
@@ -532,7 +751,7 @@ def main(argv: list[str] | None = None) -> None:
         report["test"] = score_predictions(out, config.objective)
         if "classification" in checkpoint and annotator_votes.has_votes(test.rows):
             report["test"]["classification"] = annotator_votes.ensemble_report(
-                test.rows, [out["pred"]], [checkpoint["classification"]]
+                test.rows, out["target"], [out["pred"]], [checkpoint["classification"]]
             )
     args.output.with_suffix(".metrics.json").write_text(
         json.dumps(report, indent=2, allow_nan=False) + "\n"
