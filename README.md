@@ -1,403 +1,349 @@
-# ASD-ContextPose
+# Contextual Affect (ASD-ContextPose)
 
-A minimal supervised PyTorch model for continuous **[valence, arousal]**
-regression from an upstream text embedding and three pose-keypoint sequences.
-The architecture shares a two-layer TCN across regions, adds learned pre/event/post
-embeddings to projected text queries, applies shared four-head cross-attention,
-and combines the three summaries with one Transformer layer and an MLP.
-This is a proposed adaptation inspired by EmotionCLIP, not a reproduction.
+Code for *Event-Centric Multimodal Affective Representation Learning from
+Self-Stimulatory Behaviors in Autism*. **Contextual Affect** classifies the
+perceived valence (negative vs positive) and arousal (high vs low) of
+event-centred clips of children with autism stimming (arm flapping, head
+banging, spinning). It combines streams that describe the child (EmotionCLIP,
+Video Swin Transformer, face) with streams that describe what is happening
+around the child (human event annotations, VLM scene descriptions). The context
+does not get concatenated with the behaviour: it is the attention query that
+picks which moments of the child's behaviour to summarise.
+
+The package is still called `asd_contextpose`. The paper does not use pose; the
+earlier pose pipeline is summarised at the end.
 
 ## Setup and verification
 
-This existing `cvpr` project retains its Python 3.13 requirement. Install with uv:
+The project requires Python 3.13. Install with uv:
 
 ```bash
 uv sync --locked
 uv run pytest
 uv run ruff check .
-uv run pytest -q -s tests/test_model.py::test_one_batch_overfit
 ```
 
-The lockfile includes PyTorch, NumPy, pytest, and Ruff; no pretrained downloads
-are needed. On Windows and Linux, `pyproject.toml` pins torch to the PyTorch CUDA
-13.2 wheel index (`cu132`, which includes Blackwell `sm_120` kernels and needs an
-NVIDIA driver supporting CUDA ≥ 13.2); macOS uses the PyPI build. To target a
-different CUDA version, change the `pytorch-cu132` index URL and run `uv lock`.
-Check the install with
-`uv run python -c "import torch; print(torch.cuda.is_available())"`, then pass
-`--device cuda` to training (the CLI still defaults to CPU).
-Tests generate synthetic tensors only in temporary directories. They verify
-optimization and plumbing, not scientific predictive performance.
+On Windows and Linux, `pyproject.toml` pins torch to the PyTorch CUDA 13.2 wheel
+index (`cu132`, which includes Blackwell `sm_120` kernels and needs an NVIDIA
+driver supporting CUDA ≥ 13.2); macOS uses the PyPI build. To target a different
+CUDA version, change the `pytorch-cu132` index URL and run `uv lock`. Check the
+install with `uv run python -c "import torch; print(torch.cuda.is_available())"`.
 
-## Input contract
+The tests use synthetic tensors in temporary directories and need no downloads;
+they check optimisation and plumbing, not predictive performance. Feature
+extraction downloads frozen encoders: Swin3D-B (Kinetics-400) from torchvision,
+EmotionCLIP (code cloned at commit `ca142dd` into `third_party/EmotionCLIP`,
+weights at `~/.cache/asd_contextpose/emotionclip/emotionclip_latest.pt`), and
+the face detector. All encoders are frozen; only the layers that combine the
+streams are trained.
 
-```python
-from asd_contextpose import ContextPose, ModelConfig
+The paper's experiments ran on one workstation (RTX 5090 32 GB, Ryzen 9
+7950X3D, 64 GB RAM, Windows 11, CUDA 13.2). Features were extracted once on the
+GPU; most models were trained on the CPU, the multi-level and baseline models on
+the GPU.
 
-# Set these dimensions from the upstream embedding and pose specifications.
-model = ContextPose(ModelConfig(text_dim=D_text, num_joints=J, joint_features=F))
-pred = model(text_embedding, pre_pose, event_pose, post_pose)  # [B, 2]
-```
+## Dataset
 
-All inputs must be finite float32 tensors on the model's device. Text is
-`[B,D_text]`; each pose region is `[B,32,J,F]`. Predictions are unconstrained;
-no sigmoid/tanh assumes an unconfirmed label range. Labels never enter forward.
+190 event-centred context clips from 107 public home videos, pooled from three
+sources:
 
-Agree with the text-encoder developer on the embedding model/version, dimension,
-normalization, and the mapping from event labels to faithful descriptions. Supply
-the resulting embedding directly; this package does not generate text, look up
-event labels, run CLIP, decode video, or extract poses. The five upstream indicators
-are `social_interaction`, `auditory_event`, `activity_object_change`,
-`visual_media_event`, and `no_event`; upstream must make `no_event` exclusive of
-the other indicators. Embeddings of label combinations do not add unseen event
-details. The text describes the event, not an event occurring throughout pre/post.
+| Source | Videos | Clips | Arm flapping* | Head banging | Spinning |
+| --- | --- | --- | --- | --- | --- |
+| ASBD (SSBD, ESBD, Wei et al.) | 87 | 170 | 95 | 23 | 52 |
+| AAD (videos not already in ASBD) | 16 | 16 | 6 | 4 | 6 |
+| Targeted YouTube search | 4 | 4 | – | 4 | – |
+| **Total** | **107** | **190** | **101** | **31** | **58** |
 
-Preprocess every example upstream using one documented protocol:
+\*Includes 6 hand-action clips (4 videos), merged with arm flapping because they
+are too few to model separately; clip names keep the original label. Five ASBD
+videos (22 clips) were excluded after expert review.
 
-- Select the same participant and fixed ordered joint list for all regions.
-  Use the 5 seconds before the event, its actual interval, and the 5 seconds after.
-- For the default image-relative coordinate protocol, divide x by image width
-  and y by image height; use feature order `[x,y]` or `[x,y,confidence]` with
-  confidence in `[0,1]`. Never supply raw pixel coordinates. If a different
-  normalization is agreed upon, document it and use it consistently across splits;
-  any learned normalization statistics must be fitted on training participants only.
-- Interpolate missing coordinates in time between valid observations within the
-  same region. For otherwise missing joints, zero-fill normalized x/y and use
-  confidence zero; this fallback requires the confidence channel (`F=3`). With
-  `F=2`, exclude samples with unresolved missing joints. Never interpolate across
-  examples, subjects, or split boundaries. Fully unobserved regions should be
-  excluded upstream; this MVP has no missing-region mask.
-- Linearly interpolate each region on 32 equally spaced time points between its
-  first and last observed timestamps; repeat a single valid frame if necessary.
-  Interpolate confidence too, keeping missing positions at confidence zero.
-  A 32-step event interval can represent a different duration from either flank.
-  `--steps` allows a deliberate common-T preprocessing experiment.
-- Preserve actual event start/end/duration, normalization version, joint order,
-  and annotation protocol alongside the samples. Review the target definition
-  before deciding whether post-event inputs are permissible.
+**Context clips.** For an event from `t_s` to `t_e`, the clip covers the pre-event
+interval `[t_s − 5 s, t_s)`, the event `[t_s, t_e]` and the post-event interval
+`(t_e, t_e + 5 s]`, each cut short by the start or end of the video and by
+neighbouring events.
 
-The loader checks tensor structure and finite values, not the semantic correctness
-of coordinate normalization, embeddings, labels, or inferred joint identities.
+**Contextual events.** One annotator experienced in ABA and autism labelled every
+clip with four non-exclusive binary indicators: `social_interaction`,
+`auditory_event`, `activity_object_change` and `visual_media_event` (all zero
+means no identifiable event), each with a 1–5 confidence. They describe only what
+an observer can see or hear around the child.
 
-## Preparing the ViTPoseClean dataset
+| Event | Clips (%) | Mean confidence |
+| --- | --- | --- |
+| Social interaction | 70 (36.8) | 4.90 |
+| Auditory event | 139 (73.2) | 4.80 |
+| Activity/object change | 38 (20.0) | 4.61 |
+| Visual/media event | 57 (30.0) | 4.72 |
+| No identifiable event | 25 (13.2) | 4.92 |
 
-`dataset/` (git-ignored) holds `ViTPoseClean/{train,test}/*_ctx.npz` pose clips,
-their `clean_qc.csv` files, and `Final_Annotation_v2.xlsx`. Each clip is
-`[5 s pre-event] + [event] + [5 s post-event]`. Convert it with:
+**Valence and arousal.** Each clip is rated as a whole on `[−1, +1]` in two
+stages. Three annotators rate valence and arousal with a confidence
+`c ∈ {1, …, 5}`, combined into a confidence-weighted mean with weights `c / 5`.
+An autism expert (associate professor of psychology) rates every clip on the same
+scale, and the final label is `½ · expert + ½ · consensus` (consensus alone for
+the two clips without an expert valence rating). Expert–consensus agreement (CCC,
+video bootstrap): 0.78 [0.63, 0.87] for valence, 0.71 [0.61, 0.80] for arousal.
+The expert flagged 30 clips whose behaviour may not be stimming; they are kept,
+and the notes are released with the labels.
 
-ViTPoseClean loses the child in 19% of frames, mostly through tracking/selection
-rather than detection, which empties the pre, event, or post window of 43 clips.
-`gapfill` recovers these frames from `dataset/full_video/{split}/<clip>.mp4` into
-`dataset/ViTPoseFilled` (same schema plus a `filled` mask). Starting at the nearest
-frame ViTPoseClean kept, it detects people (RT-DETR), estimates their pose
-(ViTPose-base), and accepts the person closest to the previous pose, in shoulder
-widths, trying rotated frames when nobody matches; it stops following after
-0.5 s without a match. Upstream frames are left untouched. On frames both cover,
-its poses agree with ViTPoseClean to a median 0.04 shoulder widths. It is
-resumable; `--device cuda` is much faster than the CPU default.
+**Class rule.** Every binary result, for our models and the zero-shot models,
+uses one rule: valence is negative below 0 and positive otherwise; arousal is low
+below 0 and high otherwise. Clips rated exactly 0 (20 for valence, 3 for arousal)
+count as positive or high. Under this rule 174 of 190 clips are positive and 135
+are low arousal; only 9 are negative and aroused, 8 of them head banging.
 
-`gapfill --reacquire` is an optional second pass, run on clips that still have
-an empty window, for gaps too long to follow into. It recognises the child by
-the colour of their clothing below the shoulders, learned against the other
-people in the clip. Clips where that colour does not tell the child apart
-(threshold above 0.7) are left alone: on review, the two clips above it had
-locked onto a different child. New frames are marked `reacquired` (with
-`seeded` start points) in each file. Spot-check them with
-`dataset/visual_checks/reacquired_check.py` before training.
+**Subject-level split.** Clips are grouped by source video, and the annotators
+found no child in more than one video, so no child crosses splits. The held-out
+test set is 38 clips from 27 videos (4 negative valence, 14 high arousal), chosen
+from 20,000 random grouped splits to cover every behaviour and both sides of 0,
+with four clips moved in by hand to cover the negative, aroused quadrant. It is
+used once. The other 152 clips from 80 videos form ten fixed folds (F1–F10),
+balanced for behaviour, valence and arousal. Only 9 training videos contain
+negative valence, so F3 and F6 have no negative clip.
 
-```bash
-uv run python -m asd_contextpose.gapfill            # ViTPoseClean -> ViTPoseFilled
-uv run python -m asd_contextpose.gapfill --reacquire --clips ...  # optional, see above
-uv run python -m asd_contextpose.prepare            # add --require-qc to drop QC failures
-uv run python -m asd_contextpose.train \
-  --train-manifest data/vitpose/train.csv --val-manifest data/vitpose/val.csv \
-  --text-dim 768 --num-joints 11 --joint-features 3 --device cuda \
-  --output checkpoints/best.pt
-```
+**Augmentation.** Each of the 152 training clips has four augmented copies, which
+keep its labels and fold (760 training samples). Copies are used for training and
+validation only; scored clips are always originals.
 
-The converter deviates from the defaults above in documented ways:
+| Augmentation | Level | Parameters |
+| --- | --- | --- |
+| Rotation | Clip | ±(2°–3°) about the centre, reflected borders |
+| Gradient illumination | Clip | linear brightness ramp of 15–25%, random direction |
+| Gaussian noise | Frame | σ ∈ [0.01, 0.03] on [0, 1] intensities |
+| Color jitter | Clip | brightness, contrast, saturation ×(1 ± [0.15, 0.20]); hue ±0.02 |
 
-- It reads `dataset/ViTPoseFilled` by default (`--poses ViTPoseClean` for the
-  unfilled poses); manifests record each clip's `pose_filled_frac`.
+The source videos cannot be redistributed. Video links, clip timestamps and
+annotations are released with the paper (see its data availability statement).
 
-- Coordinates are the dataset's `keypoints_norm` (origin at the shoulder midpoint,
-  unit = the clip's median shoulder width), not image-relative; features are
-  `[x, y, confidence]` with confidence clipped to `[0, 1]`.
-- Gaps the upstream cleaner left unfilled stay zero with confidence zero rather
-  than being bridged. Clips with no event frames (≤ 10 s) or with a fully
-  unobserved region are excluded and listed on stdout.
-- `text_embedding` is the frozen, L2-normalised CLIP ViT-L/14 text embedding
-  (`openai/clip-vit-large-patch14`, `text_dim=768`) of each clip's sentence in
-  `ASD_ContextPose_Main_Event_Text_Natural.csv`; the weights download from the
-  Hugging Face Hub on first use. Manifests record the pinned model revision and the
-  sentence. Those sentences are generated from the consensus indicators, so for an
-  indicator-only baseline use `--text-encoder indicators` (`text_dim=5`, in the
-  order listed under the input contract).
-- Every NPZ also holds `context`: the four binary indicators `social_interaction`,
-  `auditory_event`, `activity_object_change`, `visual_media_event` (all zero means
-  no event), used by the annotation models below.
-- `val` holds out whole training videos (`--val-fraction`, stratified by category).
-  No participant IDs exist, so `participant_id` is the video ID; the same child
-  may appear in more than one video, so splits are video-independent only.
-  Videos `109_v_ArmFlapping_59` and `183_v_HandAction_05_0` are the same footage
-  filed under two categories; `DUPLICATE_VIDEOS` maps them to one participant
-  and recording so no split separates them.
-- Labels are confidence-weighted averages of three annotators' votes (valence:
-  positive/neutral/negative; arousal: high/low only). Every NPZ also holds
-  `votes` `[2]`, the share of known votes for positive valence and for high
-  arousal, and manifests keep each annotator's vote as `valence_votes` /
-  `arousal_votes` (`1|0|` style; empty = unknown).
-- `needs_review` comes from `Final_detailed` (the `Final` sheet omits it).
-- `--speed` adds a fourth pose feature, joint speed in shoulder widths per second,
-  measured at 25 fps and averaged over each resampling step (resampling alone
-  would scale speed by the window length).
+### Data layout
 
-## Manifests and leakage checks
+`dataset/ASBD_Plus_AAD_10Fold` (git-ignored) holds `main_10Fold/F1..F10` (the
+152 originals), `aug_10Fold/Fk` (copies, suffixed `_cj`, `_grad`, `_noise`,
+`_rot`), `test/` (38 clips) and the 10-fold sheet with labels, folds, context
+indicators and subject groups. The face features are the per-frame EQFormer
+embeddings in `ASBD_Plus_AAD_EQFormer_ViT_Features`; the VLM embeddings of the
+ASBD clips are in `dataset/VLM_embeddings` (a copy uses its original's
+embedding).
 
-Use one CSV per split with required columns:
+## Model
 
-```csv
-path,participant_id,recording_id,split
-examples/window_001.npz,participant_001,recording_001,train
-```
+Each clip is split into the regions `r ∈ {pre, event, post}`, and each region is
+resampled to `T = 32` evenly spaced steps, so the event can cover a different
+duration from either flank. Clips of 10 s or less have no event frames and are
+omitted.
 
-Paths are relative to the CSV (absolute paths also work). Split values are exactly
-`train`, `val`, or `test`, matching the file's role. Each NPZ must contain:
+### Streams
 
-| Key | float32 shape |
-| --- | --- |
-| `text_embedding` | `[D_text]` (`text_attention` model) |
-| `context` | `[4]` binary annotations (`annotation_*` models) |
-| `pre_pose`, `event_pose`, `post_pose` | each `[32,J,F]` |
-| `target` | `[2]`, ordered valence then arousal |
+| Stream | Per step / per clip | Source (frozen) | Role |
+| --- | --- | --- | --- |
+| EmotionCLIP | 512-d subject-masked frame embedding + tracked flag | EmotionCLIP ViT-B/32 | Attended tokens |
+| VST | 1024-d embedding of a ~1 s window, cropped to the child, + flag | Swin3D-B, Kinetics-400 | Attended tokens |
+| Face | 768-d face embedding + validity mask | EQFormer (ASD-FER) | Gated output correction |
+| Annotation | 4 binary event indicators | Human annotator | Query and output prior |
+| VLM | 384-d scene-description embedding | Qwen3-Omni + all-MiniLM-L6-v2 | Query |
 
-NPZ files are loaded with `allow_pickle=False`. All eligible samples are validated
-before training. Optional manifest fields are retained in `dataset.rows`:
+The child is located from the face track. EmotionCLIP sees a square crop around a
+head-and-torso subject box, which is also its mask; VST sees a square of 4.5
+shoulder widths around the child. The VLM context is Qwen3-Omni's description of
+the scene, the child's actions and the audible context in 6 s windows every 5 s,
+each embedded with all-MiniLM-L6-v2, averaged and ℓ2-normalised.
 
-- `needs_review`: `true`/`false` or `1`/`0`; true rows are excluded before NPZ loading.
-  Only mark false after adjudication. Absent means the exporter has already
-  excluded unadjudicated samples.
-- `joint_order`: a `|`-separated list of J distinct joint names. If provided, it
-  must match for all eligible samples and across splits/checkpoints. If omitted,
-  the exporter is responsible for verifying joint ordering; array shape alone
-  cannot prove it. Prefer including it for real datasets.
-- `event_start,event_end,event_duration`: true event timing in seconds on the
-  recording clock. Supplied endpoints and duration are validated for consistency,
-  retained as metadata, and never used as model inputs.
-- `post_start,post_end,outcome_start,outcome_end`: actual retained post-input
-  interval and a self-stimulation outcome interval, when applicable to the target.
-  Both endpoints of any supplied interval are required. Outcome timing requires
-  post timing; overlapping half-open intervals are rejected. Truncate and resample
-  upstream, or exclude the example, and document the changed prediction task.
-  If timing is absent, an upstream leakage audit is required; the loader cannot
-  infer temporal leakage from keypoint values.
+### Architecture
 
-Participants, globally unique recording IDs, and resolved sample paths must be
-disjoint across train/validation/test. Assign whole recordings (including all
-overlapping windows) to one split, and use stable participant IDs across recordings.
-These checks rely on correct provenance IDs. The loader validates supplied splits;
-it does not randomly split windows. With too few participants for a credible
-held-out evaluation, use separate participant-grouped cross-validation manifests
-and checkpoint/output paths for each fold, and report that limitation. Never relax
-the group checks or describe a random-window split as participant independent.
+- **Temporal subject encoder.** Each subject stream is layer-normalised and
+  encoded by its own two-layer 1-D convolution (kernel 3, GELU, five-step
+  receptive field) to width `W`, shared across the three regions. With
+  EmotionCLIP + VST, the two token sequences are concatenated along time and a
+  learned stream embedding marks the VST tokens. There is no positional
+  embedding.
+- **Context encoder.** The context `c` (4-d annotations or 384-d VLM) is projected
+  to `W`. When both context streams are used, the VLM embedding is the query and
+  the annotations act only through the output prior.
+- **Context-queried attention.** For each region the query
+  `q_r = W_c c + b_c + e_r` (projected context plus a learned region embedding)
+  attends over that region's subject tokens with 4-head attention, shared across
+  regions. The context chooses which moments count; the summary's content comes
+  only from the child's behaviour.
+- **Inter-region Transformer.** One post-norm Transformer layer (4 heads, FFN
+  `2W`, ReLU) over the three region summaries, averaged into one clip vector.
+  An optional context skip adds the projected context. A two-layer MLP
+  (hidden `W/2`) gives the behaviour logits.
+- **Gated face stream.** Face crops (0.9 shoulder widths, 224 px) are embedded by
+  EQFormer. A step is kept only when the nose and both eyes are tracked, YuNet
+  finds a face with confidence ≥ 0.8, and mean brightness and Laplacian variance
+  exceed 40 and 10. Kept steps are projected to 32-d (LayerNorm, Linear, GELU),
+  averaged per region, and an MLP (96 → `W/2` → 2 or 3) adds a correction to the
+  valence logits or to all three. Its last layer is zero-initialised, the
+  correction is zero for clips with no kept face, and the whole face stream is
+  hidden for a training sample with probability 0.3.
+- **Output.** Three logits, negative and positive valence and high arousal:
+  `y = y_beh + Δ_face + b_prior`. The fixed prior holds the log training
+  proportions of negative and positive valence and the log-odds of high arousal.
+  Annotation models compute it separately for each combination of the four
+  indicators; all other models use the whole training set. It is set before
+  training and the network learns how far to move from it.
+- **Loss and prediction.** Class-weighted cross-entropy per dimension
+  (`w_c = N / (2 N_c)`), summed. At inference, class probabilities are averaged
+  over the trained copies; the clip gets the more probable class. No threshold is
+  tuned.
+
+With `W = 64` and the annotation context, a one-stream model has 164.8k trainable
+parameters with EmotionCLIP and 264.2k with VST; the five-stream model has 638.3k,
+and the face branch adds 29.4k.
+
+### Additional features (appendix)
+
+Supplementary experiments add hand-crafted video features from the same subject
+crop, none trained on the labels:
+
+- **HOG-HOF** (274-d per 1 s window): HOG of the middle frame and HOF over the
+  window on a 4 × 4 grid, camera motion removed by subtracting the median flow.
+- **Motion descriptor** (53-d per 2 s window) and variants: SIFT/RANSAC camera
+  compensation, frame-difference motion, H.264 codec vectors, motion history
+  images, SIFT trajectories, a bag of SIFT words, and motion-guided VST (frames
+  sampled by motion energy).
+- **Multi-level fusion**: HOG, HOF, frame-difference, fixed-filter and dense SIFT
+  maps added to each of the four frozen Swin stages by a small adapter whose
+  hand-crafted projection is zero-initialised.
+
+HOG-HOF and motion tokens are concatenated with the subject tokens; the
+multi-level stream gives one token per window.
 
 ## Training and evaluation
 
-Set the three shell variables below to the dimensions confirmed with upstream:
+All variants use AdamW (lr 3e-4, weight decay 0.05, batch 16), dropout 0.3 in the
+Transformer layer and on the head input, at most 60 epochs and early stopping
+after 10 epochs without validation improvement (lowest validation loss). Each of
+ten runs tests one fold, validates on the fold before it and trains on the other
+eight; copies go to training and validation, only originals are scored. Five
+seeds are trained per run. A cross-validation clip is scored by the five models
+of the run that held it out; a test clip by all 50 models.
+
+Balanced accuracy (BA) is the primary metric, as both tasks are imbalanced. Tables
+also report AUC, per-class recall and macro-F1 (valence), and F1 of the
+high-arousal class and MCC (arousal). 95% intervals resample participants
+(videos), not clips. Every table includes a majority-class reference.
 
 ```bash
-uv run python -m asd_contextpose.train \
-  --train-manifest data/train.csv --val-manifest data/val.csv \
-  --text-dim "$D_TEXT" --num-joints "$J" --joint-features "$F" \
-  --epochs 30 --batch-size 16 --lr 0.001 --patience 5 --seed 42 \
-  --output checkpoints/best.pt
+uv run python -m asd_contextpose.tenfold_features --device cuda   # VST, EmotionCLIP, HOG-HOF, motion, multi-level
+uv run python -m asd_contextpose.tenfold --streams --output data/tenfold_streams
+uv run python -m asd_contextpose.tenfold_runs --workers 6         # context and face rows
+uv run python -m asd_contextpose.tenfold_runs --set streams --device cpu
+uv run python -m asd_contextpose.tenfold_runs --set streams --only ML --workers 1  # ~20 GB per process
+uv run python -m asd_contextpose.tenfold_tables --json reports/tenfold_results.json
+uv run python -m asd_contextpose.curves --all checkpoints/tenfold
 ```
 
-### Choosing a model
+`tenfold_runs` calls `crossval --fold-column fold --test-version original
+--holdout test.csv` with 5 seeds per row. The streams map to `train` flags:
 
-`--model` selects how the environmental context conditions the pose branch.
-All three share the pose encoder, temporal fusion, regression head, loss and
-metrics; only the context path differs.
+| Stream | Flags |
+| --- | --- |
+| Annotation (query) | `--model annotation_attention` |
+| VLM (query) | `--model text_attention --text-dim 384` |
+| Face | `--face-dim 768 --face-dropout 0.3 --face-targets both` |
+| EmotionCLIP | `--subject eclip --eclip-dim 512` |
+| VST | `--stream vst:1024` |
+| HOG-HOF / motion / motion-guided VST | `--stream hoghof:274` / `motion:53` / `vst_motion:1024` |
+| Multi-level | `--multilevel 1,2,3,4 --handcrafted hog,hof,diff,filters,sift` |
+| Per-indicator prior | `--residual-by event_text` (otherwise a global prior) |
 
-| `--model` | Context input | Conditioning |
-| --- | --- | --- |
-| `text_attention` (default) | `text_embedding`, CLIP `[768]` | Projected text plus a region embedding queries each region's pose tokens. |
-| `annotation_attention` | `context`, binary `[4]` | Same attention, with the projected annotations as the query: `q_r = W_c c + e_r`. |
-| `annotation_film` | `context`, binary `[4]` | `[γ, β] = f_c(c)` (4 → 64 → 2×128, zero-initialised) rescales each region's pose features, `(1 + γ) ⊙ Z_r + β`; the region embedding alone then queries them. |
+The recurrent baselines replace the model with `--model {text,annotation}_{gru,bilstm}`.
+The zero-shot AffectGPT pipeline is in `README_AffectGPT.md`.
 
-The annotation models never read CLIP embeddings, and `--text-dim` defaults to 4
-for them:
+## Results
 
-```bash
-uv run python -m asd_contextpose.train --model annotation_film \
-  --train-manifest data/vitpose/train.csv --val-manifest data/vitpose/val.csv \
-  --num-joints 11 --joint-features 3 --device cuda --output checkpoints/film.pt
-```
+Balanced accuracy, 10-fold cross-validation (152 clips) and held-out test
+(38 clips), 95% participant-bootstrap intervals. Full tables are in the paper.
 
-`--model` works the same way with `crossval`. `--inputs pose` gives a pose-only
-baseline that ignores the context, and `--inputs text` a context-only one.
-
-### Face stream
-
-Pose drops the face, which is where valence mostly shows. The optional face
-stream adds frozen facial-expression features beside the pose branch:
-
-```bash
-uv run python -m asd_contextpose.face --device cuda   # -> dataset/FaceFeatures
-uv run python -m asd_contextpose.prepare --speed --face dataset/FaceFeatures   --output data/vitpose_face            # --face-features probs for the 7 classes
-uv run python -m asd_contextpose.crossval --face-dim 768 --face-dropout 0.3 ...
-```
-
-- `face` crops the child's face at each of the 32 resampling steps per region
-  (centred on the tracked face keypoints, 0.9 shoulder widths wide) and embeds it
-  with a frozen FER2013 ViT (`trpakov/vit-face-expression`): the 768-d `[CLS]`
-  and the 7 expression probabilities, with quality measures. OpenCV's YuNet face
-  detector (downloaded once to `~/.cache/asd_contextpose`) scores each step on a
-  wider crop: pose keypoints alone report eyes on lowered or hair-covered heads.
-- `prepare --face` writes `pre_face`/`event_face`/`post_face` `[32, D + 1]`: the
-  features, then a 0/1 quality gate (nose and both eyes tracked, YuNet score at
-  least 0.8 at the tracked face, crop not dark, not blurred). Failed steps are zeroed and masked; manifests record each clip's
-  `face_kept_frac`.
-- The model encodes each step (`LayerNorm → Linear(D, 32) → GELU`), averages the
-  kept steps per region, and maps the three region means to a correction added to
-  the prediction: valence only by default (`--face-targets both` for both).
-  The correction starts at zero, is zero for clips with no kept face, and
-  `--face-dropout` hides a training clip's face to keep the pose path working.
-  `--inputs face` uses the face stream alone (with `--residual-by`, on top of the
-  lookup).
-
-The FER model was trained on adult faces. On these clips it is reliable for
-"happy" on clear, frontal faces; it reads lowered or hair-covered heads as "sad"
-and talking or wide laughs as angry/surprise/fear. Check crops with
-`dataset/visual_checks/face_crops_check.py` (local only: children's faces).
-
-Training uses AdamW and the sum of per-target MSEs. Early stopping selects the
-lowest validation mean MAE, with five consecutive non-improving epochs by default.
-Seeds and deterministic Torch operations support reproducibility on the same
-software/hardware; results need not be identical across devices or releases.
-`--device cuda` or `--device mps` can be requested on supported installations.
-The best checkpoint stores weights, dimensions, seed, epoch, validation results,
-joint order, and train/validation group membership. Treat it as research data
-because it includes participant/recording IDs and local sample paths.
-
-`best.metrics.json` contains training history, separate valence/arousal MAE, RMSE,
-CCC, their mean MAE, and participant-level metrics. Aggregate metrics weight
-examples equally; they are not participant-balanced averages. CCC uses population
-moments; it is JSON `null` for singleton groups or zero-denominator constant series.
-Add `--test-manifest data/test.csv` to evaluate the best checkpoint once after
-selection, or evaluate a saved checkpoint separately:
-
-```bash
-uv run python -m asd_contextpose.train \
-  --evaluate checkpoints/best.pt --test-manifest data/test.csv \
-  --output checkpoints/test.metrics.json
-```
-
-Standalone evaluation reloads dimensions and rejects groups used for training or
-validation. Do not tune on the test set. No real training dataset is included.
-
-With few participants, a single validation split is too noisy to compare
-settings. `crossval` runs participant-grouped k-fold cross-validation over the
-train and val manifests (never test). Each fold is evaluated once, by a model
-early-stopped on a different fold. It reports pooled out-of-fold metrics against
-an always-predict-the-training-median baseline, with a participant-bootstrap
-95% interval for the difference. Other options are forwarded to `train`:
-
-```bash
-uv run python -m asd_contextpose.crossval \
-  --manifests data/vitpose/train.csv data/vitpose/val.csv --folds 5 \
-  --text-dim 768 --num-joints 11 --joint-features 3 --device cuda \
-  --output checkpoints/cv            # writes checkpoints/cv/cv_report.json
-```
-
-### Annotator votes and binary calls
-
-Annotators agree only moderately (Fleiss' kappa about 0.33 for both targets),
-and the weighted consensus splits identical vote patterns across class
-boundaries: a "neutral" arousal label only arises from disagreement. Two
-binary calls follow the votes instead: positive vs not-positive valence and
-high vs low arousal, by annotator majority (ties left out).
-
-`--objective votes` trains on the vote shares directly: the two outputs become
-log-odds of an annotator voting positive valence / high arousal, the loss is
-cross-entropy against the shares, early stopping uses validation cross-entropy,
-and `--residual-by` starts from the log-odds of each group's mean share.
-
-When the manifests carry votes, `crossval` reports both calls for any model in
-`cv_report.json` under `classification`: AUC, accuracy and balanced accuracy,
-with the decision threshold chosen per fold on the clips the model was fitted
-and selected on. Each is compared with always predicting the majority class, a
-lookup of the mean vote share per `--baseline-by` value, and the annotators
-themselves (each against the other two where those agree). Prefer balanced
-accuracy and AUC: the classes are unbalanced (most clips are positive valence
-and low arousal), so plain accuracy rewards always predicting the majority.
-
-## Recommended model (V3)
-
-Frozen after cross-validation: context + face, trained on annotator votes.
-Valence is read mostly from the face and arousal mostly from the event context;
-pose did not help.
-
-```bash
-uv run python -m asd_contextpose.face --device cuda   # FER embeddings, YuNet scores
-uv run python -m asd_contextpose.prepare --speed --face dataset/FaceFeatures \
-  --output data/vitpose_face_det
-V3="--num-joints 11 --joint-features 4 --epochs 60 --patience 10 \
-  --model annotation_attention --lr 3e-4 --width 64 --dropout 0.3 \
-  --head-dropout 0.3 --weight-decay 0.05 --augment --objective votes \
-  --face-dim 768 --face-dropout 0.3 --inputs face --face-targets both \
-  --residual-by event_text"
-for seed in 1 2 3 4 5; do                               # final 5-seed ensemble
-  uv run python -m asd_contextpose.train --device cuda --seed $seed --text-dim 4 \
-    --train-manifest data/vitpose_face_det/train.csv \
-    --val-manifest data/vitpose_face_det/val.csv $V3 \
-    --output checkpoints/final_v3/seed$seed.pt
-done
-```
-
-Each checkpoint stores its binary-call rules (`classification`): decision
-thresholds fitted on its own training and validation clips. `--evaluate` takes
-several checkpoints as an ensemble (mean score for AUC, majority of the
-members' calls) and, on clips with annotator votes, reports both calls against
-always predicting the majority, the event-context lookup, and the annotators:
-
-```bash
-uv run python -m asd_contextpose.train --evaluate checkpoints/final_v3/seed*.pt \
-  --test-manifest <new labelled clips>.csv --output checkpoints/final_v3/new.json
-```
-
-Cross-validated results (153 development clips, 5 participant-grouped folds,
-5-seed ensemble, participant-bootstrap 95% intervals):
-
-| Binary call | Predictor | Accuracy | Balanced accuracy | AUC |
+| Streams | Arousal CV | Arousal test | Valence CV | Valence test |
 | --- | --- | --- | --- | --- |
-| Valence: positive vs not (100 of 150 positive) | Annotators (each vs the other two) | 79% | 79% | - |
-| | Always majority | 67% | 50% | 0.50 |
-| | Event-context lookup | 55% | 53% | 0.55 |
-| | **V3** | 67% | **65%** [53, 75] | **0.71** [0.56, 0.83] |
-| Arousal: high vs low (33 of 148 high) | Annotators (each vs the other two) | 81% | 77% | - |
-| | Always majority | 78% | 50% | 0.50 |
-| | Event-context lookup | 60% | 68% | 0.63 |
-| | **V3** | 68% | **69%** [57, 79] | **0.73** [0.62, 0.85] |
+| Majority class | 50% | 50% | 50% | 50% |
+| Annotation only | 70% [60, 79] | 44% [24, 68] | 52% [39, 72] | 66% [38, 94] |
+| Annotation + VLM | 69% [56, 80] | 57% [35, 74] | 55% [43, 76] | **75%** [50, 100] |
+| Annotation + VLM + face | **71%** [60, 80] | 48% [27, 71] | 53% [40, 73] | 74% [47, 100] |
+| VLM only | 64% [54, 73] | 54% [39, 69] | 61% [45, 73] | 62% [50, 100] |
+| Face only | 50% [38, 62] | 57% [37, 73] | **63%** [44, 77] | 60% [43, 94] |
+| VST only | 56% [45, 66] | 69% [51, 83] | 57% [47, 73] | 49% [45, 50] |
+| Face + VST | 51% [40, 63] | **72%** [54, 87] | 55% [46, 72] | 44% [37, 50] |
+| EmotionCLIP + face + VST | 57% [47, 68] | **72%** [54, 87] | 59% [46, 78] | 60% [44, 96] |
+| EmotionCLIP + annotation + VST | **71%** [59, 80] | 62% [45, 77] | **63%** [49, 85] | 58% [41, 94] |
+| All five streams | 69% [57, 79] | 60% [43, 75] | 54% [45, 71] | 58% [41, 94] |
+| AffectGPT (zero-shot) | – | 50% [50, 50] | – | 68% [33, 88] |
+| Emotion-LLaMA (zero-shot) | – | 50% [50, 50] | – | 46% [27, 82] |
 
-V3 is well above chance on both calls, but its gain over the lookup is not
-significant (balanced accuracy +12% [-3, +25] for valence, +1% [-9, +9] for
-arousal), it was the best of six configurations compared, and plain accuracy
-does not beat always predicting the majority. Confirm it on new labelled
-clips: the test split has already been used once, for an earlier pose
-candidate. Face embeddings partly encode identity and groups are videos, so
-the same child may appear in several folds; participant IDs would rule out
-identity leakage.
+What the results do and do not show:
+
+- **No model is best in both evaluations**, for either task, and no valence model
+  has an interval entirely above 50%. With 4 negative test clips, one more correct
+  negative clip is worth 12.5 points.
+- **Arousal reverses between evaluations.** Annotation models lead in
+  cross-validation because the indicator–arousal associations hold across folds
+  (sound-only clips are 52% high arousal); on the test set sound-only clips are
+  only 28% high, and the annotation-only model's expected test BA from its CV
+  rates (44%) matches what it scores. VST models gain on the test set, but the
+  gain rests on about three clips and is consistent with sampling variability.
+- **The valence test gain of the annotation models** comes from the
+  per-indicator prior on two negative test clips and from averaging all 50 models
+  (median single-fold ensemble for Annotation + VLM: 63%). Without the prior they
+  find no negative test clip.
+- **More streams do not help.** The five-stream model is below the best smaller
+  models. Hand-crafted features add at most 3–5 points in cross-validation (best
+  74% arousal, 68% valence) and none is best in both evaluations.
+- **Baselines.** Frozen CLIP or ResNet-50 frame features with a GRU/BiLSTM reach
+  at most 62%/52% (CV) and 67%/62% (test) for arousal/valence. On the same input
+  streams, Contextual Affect averages higher test BA than a GRU or BiLSTM, the
+  BiLSTM is higher in cross-validation, and the intervals overlap.
+- **Zero-shot MLLMs do not transfer.** AffectGPT and Emotion-LLaMA (emotion words
+  mapped to valence and arousal with the NRC VAD Lexicon v2.1) label every test
+  clip as aroused, while annotators rate most clips calm; their continuous
+  predictions have CCC ≤ 0.18 and errors above a constant training-median
+  prediction.
+- **Faces.** Py-Feat smile units (AU12, AU06) track how positive a clip is
+  (ρ = +0.42) but do not separate negative from positive clips (AUC 0.51);
+  distress cues are weak and none survives Bonferroni correction.
 
 ## Interpretation and scope
 
-Environmental labels and observable pose do not directly measure internal emotion
-or establish causation. Targets must be interpreted under their annotation
-protocol. With future/post-event observations this model characterizes a completed
-window; it is not a prospective predictor unless every input precedes the defined
-target. Attention weights are not causal explanations.
+The labels are observers' perceived affect over a short clip, not what the child
+felt, and the hypotheses concern associations, not causation. Contextual events
+and post-event observations characterise a completed window; this is not a
+prospective predictor. Attention weights are not causal explanations.
 
-Pose-only, event-only, and simple-concatenation baselines are needed to test whether
-context conditioning adds predictive information. They, ST-GCN, and VA-guided
-contrastive learning are deferred beyond this supervised MVP. No clinical or
-scientific performance claims follow from the synthetic smoke tests.
+The dataset is small (190 clips, 107 videos) and skewed toward pleasant, calm
+ratings; negative and aroused cases come mostly from 31 head-banging clips and a
+few children. The videos are uncontrolled home recordings with no clinical
+information, cover three behaviours, and give only 5 s of context on each side.
+Contextual events come from one annotator. No clinical claims follow from these
+results.
+
+## Manifests and leakage checks
+
+`tenfold` writes one NPZ per video and the manifests `pool.csv` (originals and
+copies of the ten folds, with `fold` and `version` columns) and `test.csv`. Each
+NPZ holds `context` [4], `text_embedding` [384] (VLM), `{pre,event,post}_face`
+[32, 769] (EQFormer features, then the 0/1 face flag), `target` [2] (valence,
+arousal), and with `--streams` the `{region}_eclip` [32, 513] and
+`{region}_<stream>` [32, D + 1] features. The `*_pose` arrays are zeros. NPZ files
+load with `allow_pickle=False`, and all samples are validated before training.
+
+Manifest columns `path,participant_id,recording_id,split` are required; paths are
+relative to the CSV. Participants, recording IDs and sample paths must be
+disjoint across train, validation and test, and all clips and copies of a video
+stay in one split. `participant_id` is the source video; the annotators checked
+that no child appears in two videos. Never relax the group checks or describe a
+random-window split as participant independent.
+
+## Earlier pose pipeline (not used in the paper)
+
+Before the paper's model, the project conditioned ViTPose keypoints (11 joints,
+`[x, y, confidence]` in shoulder widths) on frozen CLIP ViT-L/14 text embeddings
+of event sentences, on the indicators (`annotation_attention`,
+`annotation_film`), with an optional FER2013 ViT face stream, on an earlier
+153-clip labelling with 5 participant-grouped folds and an annotator-vote
+objective. Its tools remain: `gapfill` (recovers frames ViTPoseClean lost, into
+`dataset/ViTPoseFilled`), `prepare` (pose NPZs and manifests, `--speed`,
+`--face`), `face` (FER2013 features), `wholebody` (133-keypoint poses), and
+`train --objective {regression,votes,final}`. Pose did not help, and the
+EmotionCLIP and Video Swin streams replaced it.
