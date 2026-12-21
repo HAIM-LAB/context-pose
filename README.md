@@ -113,20 +113,19 @@ validation only; scored clips are always originals.
 | Gaussian noise | Frame | σ ∈ [0.01, 0.03] on [0, 1] intensities |
 | Color jitter | Clip | brightness, contrast, saturation ×(1 ± [0.15, 0.20]); hue ±0.02 |
 
-The 152 original 10-fold clips (`main_10Fold/F1..F10`) are available as
-`main_10Fold.zip` on the
-[`dataset-v1` release](https://github.com/HAIM-LAB/context-pose/releases/tag/dataset-v1)
-(1.16 GB); unzip it into `dataset/ASBD_Plus_AAD_10Fold/`. Video links, clip
-timestamps and annotations are released with the paper (see its data
-availability statement).
+The source videos cannot be redistributed. Video links, clip timestamps and
+annotations are in
+[`dataset/ASBD_plus_AAD_annotated_splited_10Fold_noHAction_v04.xlsx`](dataset/ASBD_plus_AAD_annotated_splited_10Fold_noHAction_v04.xlsx)
+(see also the paper's data availability statement).
 
 ### Data layout
 
 `dataset/ASBD_Plus_AAD_10Fold` (git-ignored) holds `main_10Fold/F1..F10` (the
 152 originals), `aug_10Fold/Fk` (copies, suffixed `_cj`, `_grad`, `_noise`,
-`_rot`), `test/` (38 clips) and the 10-fold sheet with labels, folds, context
-indicators and subject groups. The face features are the per-frame EQFormer
-embeddings in `ASBD_Plus_AAD_EQFormer_ViT_Features`; the VLM embeddings of the
+`_rot`) and `test/` (38 clips). The 10-fold sheet with labels, folds, context
+indicators and subject groups is the tracked
+`dataset/ASBD_plus_AAD_annotated_splited_10Fold_noHAction_v04.xlsx`. The face
+features are the per-frame EQFormer embeddings in `ASBD_Plus_AAD_EQFormer_ViT_Features`; the VLM embeddings of the
 ASBD clips are in `dataset/VLM_embeddings` (a copy uses its original's
 embedding).
 
