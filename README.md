@@ -114,7 +114,9 @@ validation only; scored clips are always originals.
 | Color jitter | Clip | brightness, contrast, saturation ×(1 ± [0.15, 0.20]); hue ±0.02 |
 
 The source videos cannot be redistributed. Video links, clip timestamps and
-annotations are released with the paper (see its data availability statement).
+annotations are in
+[`dataset/ASBD_plus_AAD_annotated_splited_10Fold_noHAction_v04.xlsx`](dataset/ASBD_plus_AAD_annotated_splited_10Fold_noHAction_v04.xlsx)
+(see also the paper's data availability statement).
 
 ### Data layout
 
