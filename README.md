@@ -122,9 +122,10 @@ annotations are in
 
 `dataset/ASBD_Plus_AAD_10Fold` (git-ignored) holds `main_10Fold/F1..F10` (the
 152 originals), `aug_10Fold/Fk` (copies, suffixed `_cj`, `_grad`, `_noise`,
-`_rot`), `test/` (38 clips) and the 10-fold sheet with labels, folds, context
-indicators and subject groups. The face features are the per-frame EQFormer
-embeddings in `ASBD_Plus_AAD_EQFormer_ViT_Features`; the VLM embeddings of the
+`_rot`) and `test/` (38 clips). The 10-fold sheet with labels, folds, context
+indicators and subject groups is the tracked
+`dataset/ASBD_plus_AAD_annotated_splited_10Fold_noHAction_v04.xlsx`. The face
+features are the per-frame EQFormer embeddings in `ASBD_Plus_AAD_EQFormer_ViT_Features`; the VLM embeddings of the
 ASBD clips are in `dataset/VLM_embeddings` (a copy uses its original's
 embedding).
 

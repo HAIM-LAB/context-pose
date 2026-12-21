@@ -50,7 +50,8 @@ import openpyxl
 
 ROOT = Path(__file__).resolve().parents[2]
 DATASET = ROOT / "dataset" / "ASBD_Plus_AAD_10Fold"
-SHEET = DATASET / "ASBD_plus_AAD_annotated_splited_10Fold_noHAction.xlsx"
+SHEET = ROOT / "dataset" / "ASBD_plus_AAD_annotated_splited_10Fold_noHAction_v04.xlsx"
+WORKSHEET = "ASBD_Plus_AAD_Plus_Youtube"
 FACES = DATASET / "ASBD_Plus_AAD_EQFormer_ViT_Features"
 VLM = (ROOT / "dataset" / "VLM_embeddings", DATASET / "AAD_Context_Clips_embeddings")
 VERSIONS = ("cj", "grad", "noise", "rot")  # augmented copies, by file suffix
@@ -105,7 +106,7 @@ def event_text(indicators: dict[str, int]) -> str:
 def load_sheet(path: Path = SHEET) -> dict[str, dict]:
     """Clip name -> labels, fold, category, subject group and indicators."""
     workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    rows = list(workbook["ASBD_Plus_AAD"].iter_rows(values_only=True))
+    rows = list(workbook[WORKSHEET].iter_rows(values_only=True))
     header = [str(h) for h in rows[0]]
     index = {name: header.index(name) for name in ("clip_name", "Category", "subject_group", "Fold", *LABELS)}  # fmt: skip
     for prefix in INDICATORS:
