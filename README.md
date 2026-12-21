@@ -1,4 +1,4 @@
-# Contextual Affect (ASD-ContextPose)
+# Contextual Affect
 
 Code for *Event-Centric Multimodal Affective Representation Learning from
 Self-Stimulatory Behaviors in Autism*. **Contextual Affect** classifies the
