@@ -113,8 +113,12 @@ validation only; scored clips are always originals.
 | Gaussian noise | Frame | σ ∈ [0.01, 0.03] on [0, 1] intensities |
 | Color jitter | Clip | brightness, contrast, saturation ×(1 ± [0.15, 0.20]); hue ±0.02 |
 
-The source videos cannot be redistributed. Video links, clip timestamps and
-annotations are released with the paper (see its data availability statement).
+The 152 original 10-fold clips (`main_10Fold/F1..F10`) are available as
+`main_10Fold.zip` on the
+[`dataset-v1` release](https://github.com/HAIM-LAB/context-pose/releases/tag/dataset-v1)
+(1.16 GB); unzip it into `dataset/ASBD_Plus_AAD_10Fold/`. Video links, clip
+timestamps and annotations are released with the paper (see its data
+availability statement).
 
 ### Data layout
 
